@@ -18,6 +18,7 @@ Two ways to use a skill:
 This file is dependency-free (hand-rolled frontmatter parser) so the agent's
 runtime stays minimal.
 """
+import json
 import os
 import subprocess
 import sys
@@ -131,14 +132,17 @@ def get_executable_skills() -> list[str]:
     return [n for n, m in _REGISTRY.items() if m.get("executable")]
 
 
-def run_executable(name: str, action: str, codes: list[str]) -> str:
+def run_executable(name: str, action: str, pairs: list | None = None,
+                   query: str = "") -> str:
     """Run a skill's bundled executable with STRUCTURED args.
 
     Uses a subprocess argument list (never a shell string), so there is no command
-    string for the model to mis-quote — this is the reliability win over having the
-    model assemble a `shell` command itself.
+    string for the model to mis-quote — the reliability win over having the model
+    assemble a `shell` command itself.
 
-    Convention: the executable takes `--action <action> --codes <c1> <c2> ...`.
+    Convention: the executable takes `--action <action>` and either
+    `--pairs <json>` (list of {"name","code"} for securities, verified before
+    fetch) or `--query <text>` (for lookup actions like resolve).
     """
     meta = _REGISTRY.get(name)
     if not meta or not meta.get("executable"):
@@ -148,8 +152,10 @@ def run_executable(name: str, action: str, codes: list[str]) -> str:
         return f"Error: skill executable not found: {exe}"
 
     cmd = [sys.executable, exe, "--action", action]
-    if codes:
-        cmd += ["--codes", *codes]
+    if pairs:
+        cmd += ["--pairs", json.dumps(pairs, ensure_ascii=False)]
+    if query:
+        cmd += ["--query", query]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=_EXEC_TIMEOUT,

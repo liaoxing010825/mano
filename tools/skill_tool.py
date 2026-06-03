@@ -2,10 +2,11 @@
 
 Two modes, both through this one tool (mirrors Claude Code's single Skill tool):
 
-  1. Execute (preferred for data skills): call with `name` + `action` (+ `codes`).
-     The skill's bundled executable runs with STRUCTURED args (no shell string to
-     mis-quote) and returns the result in ONE step — fewer tool rounds, fewer
-     failures than having the model assemble a shell command itself.
+  1. Execute (preferred for data skills): call with `name` + `action` + `inputs`,
+     where inputs is a list of {name, code} pairs. The skill's bundled executable
+     runs with STRUCTURED args (no shell string to mis-quote) and VERIFIES each
+     name<->code pair against the securities table before fetching. One step,
+     and a wrong code is refused (not silently fetched).
 
   2. Read docs (progressive disclosure): call with just `name`. Returns the full
      SKILL.md body so the model can learn the API/fields before acting.
@@ -22,6 +23,12 @@ from skills import (
 )
 from tools.registry import register_tool
 
+# Actions that operate on securities and therefore require verified name+code
+# pairs. Other actions (e.g. realtime, fundamentals) take no inputs.
+_NO_INPUT_ACTIONS = {"realtime", "fundamentals"}
+# Lookup actions that take a free-text query instead of inputs.
+_QUERY_ACTIONS = {"resolve"}
+
 
 def _build_description() -> str:
     lines = [
@@ -29,10 +36,13 @@ def _build_description() -> str:
         "data API to call) plus, often, a runnable action.",
         "",
         "Two ways to call:",
-        "- To FETCH DATA / run the skill: pass `name` + `action` (+ `codes`). "
-        "This runs the skill directly and returns the result in one step. "
-        "Prefer this — do not reassemble the call as a shell command.",
-        "- To read a skill's full instructions first: pass just `name`.",
+        "- To FETCH DATA / run the skill: pass `name` + `action` + `inputs`. "
+        "`inputs` is a list of {name, code} pairs (the stock's name AND its code). "
+        "The skill verifies each name<->code pair against the securities table and "
+        "only fetches verified ones — a wrong code is refused with the correct one "
+        "echoed back, so you can retry. Do not reassemble the call as a shell command.",
+        "- If unsure of a code, you may still pass your best guess; if it is wrong "
+        "the tool returns the correct code. Or read the docs first (pass just `name`).",
         "",
         "Available skills:",
         get_roster() or "(none)",
@@ -44,7 +54,7 @@ def _build_description() -> str:
         for s in exec_skills:
             acts = get_actions(s)
             lines.append(f"- {s}: action ∈ {{{', '.join(acts) or 'see docs'}}}; "
-                         f"codes = stock codes like 600519.SH")
+                         f"inputs = [{{name, code}}] e.g. [{{\"name\":\"贵州茅台\",\"code\":\"600519.SH\"}}]")
     return "\n".join(lines)
 
 
@@ -61,13 +71,26 @@ def _build_description() -> str:
             },
             "action": {
                 "type": "string",
-                "description": "Action to run (e.g. market_data / consensus / "
-                               "research_reports for wind). Omit to read the docs instead.",
+                "description": "Action to run (e.g. market_data / valuation / consensus "
+                               "for wind). Omit to read the docs instead.",
             },
-            "codes": {
+            "inputs": {
                 "type": "array",
-                "items": {"type": "string"},
-                "description": "Stock codes for the action, e.g. ['600519.SH', '000858.SZ'].",
+                "description": "Securities to fetch, each as {name, code}. The pair is "
+                               "verified before fetching. Not needed for realtime/fundamentals.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Stock name, e.g. 贵州茅台."},
+                        "code": {"type": "string", "description": "Wind code, e.g. 600519.SH."},
+                    },
+                    "required": ["name", "code"],
+                },
+            },
+            "query": {
+                "type": "string",
+                "description": "For lookup actions (resolve): a partial/full name or "
+                               "code to search the securities table, e.g. '茅台' or '603168'.",
             },
             "args": {
                 "type": "string",
@@ -93,8 +116,18 @@ def tool_skill(args: dict) -> str:
         valid = get_actions(name)
         if valid and action not in valid:
             return f"Error: unknown action '{action}' for skill '{name}'. Valid: {valid}"
-        codes = args.get("codes", []) or []
-        return run_executable(name, action, codes)
+        if action in _QUERY_ACTIONS:
+            query = args.get("query", "") or ""
+            if not query:
+                return f"Error: action '{action}' needs a `query` (name or code to look up)."
+            return run_executable(name, action, query=query)
+        if action in _NO_INPUT_ACTIONS:
+            return run_executable(name, action, None)
+        pairs = args.get("inputs", []) or []
+        if not pairs:
+            return (f"Error: action '{action}' needs `inputs` as [{{name, code}}] pairs, "
+                    f'e.g. [{{"name":"贵州茅台","code":"600519.SH"}}].')
+        return run_executable(name, action, pairs)
 
     # Doc mode: progressive disclosure.
     return get_body(name, args.get("args", ""))

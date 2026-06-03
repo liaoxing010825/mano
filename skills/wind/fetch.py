@@ -24,6 +24,7 @@ Output: one "OK/MISS ..." line per file, paths relative to data/ (the shell cwd)
 so the agent can read them next with grep/head/cat.
 """
 import argparse
+import json
 import os
 import sys
 
@@ -40,6 +41,8 @@ WIND_MODE = os.environ.get("WIND_MODE", "mock")
 #   suffix: filename suffix for per_code / single
 #   label : human label in the OK line
 ACTIONS = {
+    # ---- lookup ----
+    "resolve":          {"layout": "lookup",   "subdir": "",          "suffix": "",               "label": "name/code resolve"},
     # ---- market / quotes ----
     "market_data":      {"layout": "per_code", "subdir": "market",     "suffix": "_daily.csv",     "label": "daily market data"},
     "intraday":         {"layout": "per_code", "subdir": "intraday",   "suffix": "_5min.csv",      "label": "5-min intraday bars"},
@@ -68,6 +71,110 @@ def _file_hint(path: str) -> str:
             lines = sum(1 for _ in f)
         return f"{lines} lines / {size} bytes"
     return f"{size} bytes"
+
+
+# ===================== name <-> code validation =====================
+# Codes are unreliable when produced by an LLM (it mis-remembers obscure tickers).
+# A fetch is allowed ONLY when the caller's (name, code) pair EXACTLY matches the
+# securities master table — name must be the canonical full name AND code must
+# match. This strict rule forces callers onto the verified path instead of relying
+# on remembered abbreviations/codes.
+#
+# When a pair is rejected, we still help: we partial-match the given name to
+# canonical names and echo the suggestion(s) — the exact name + correct code — so
+# the caller can re-issue correctly on the next turn (no guessing required).
+
+_SECURITIES_CSV = os.path.join(WIND_DIR, "securities.csv")
+
+
+def _load_securities() -> dict:
+    """Return {name: code} from securities.csv (empty if missing)."""
+    table = {}
+    if not os.path.isfile(_SECURITIES_CSV):
+        return table
+    with open(_SECURITIES_CSV, "r", encoding="utf-8") as f:
+        next(f, None)  # header
+        for line in f:
+            parts = line.rstrip("\n").split(",")
+            if len(parts) >= 2:
+                code, name = parts[0].strip(), parts[1].strip()
+                if code and name:
+                    table[name] = code
+    return table
+
+
+def _suggest(name: str, table: dict) -> list:
+    """Partial-match a (possibly abbreviated) name to canonical entries.
+
+    Returns a list of "规范名/代码" suggestion strings. Used only to help a
+    rejected caller correct itself — never to auto-select a fetch target.
+    """
+    hits = [(cn, cc) for cn, cc in table.items()
+            if name and (name in cn or cn in name)]
+    return [f"{cn}/{cc}" for cn, cc in hits]
+
+
+def resolve(query: str) -> list:
+    """Look up securities by partial/full name OR code. Pure query, no side effect.
+
+    This is the model's best move when unsure of a code: it returns all candidate
+    "规范全称 / 代码" matches, which can then be used as exact (name, code) pairs
+    for a fetch. Matching is permissive (substring on name; exact/substring on code).
+    """
+    table = _load_securities()              # {name: code}
+    q = (query or "").strip()
+    if not q:
+        return ["Error: resolve needs a non-empty query (name or code)."]
+    hits = []
+    for cn, cc in table.items():
+        if q in cn or cn in q or q.upper() in cc.upper():
+            hits.append(f"{cn} / {cc}")
+    if not hits:
+        return [f"NO MATCH for '{q}'. Not in the securities table — check spelling, "
+                f"or confirm the stock with the user."]
+    return hits
+
+
+def validate_pairs(pairs: list) -> tuple[list, list]:
+    """Validate (name, code) pairs against the securities table (STRICT exact match).
+
+    Returns (verified_codes, errors). A pair passes only if the table maps that
+    EXACT canonical name to that EXACT code. Otherwise it is rejected and, when
+    possible, the correct canonical name + code is suggested for retry.
+    """
+    table = _load_securities()
+    verified: list = []
+    errors: list = []
+    for p in pairs:
+        name = (p.get("name") or "").strip()
+        code = (p.get("code") or "").strip()
+        if not name or not code:
+            errors.append(f"REJECT: each item needs both name and code (got name='{name}', code='{code}')")
+            continue
+        true_code = table.get(name)            # exact (full-name) lookup
+        if true_code == code:
+            verified.append(code)              # name AND code both match -> fetch
+            continue
+        # Rejected: build a helpful suggestion via partial match.
+        if true_code is not None:
+            # Exact name known but code wrong.
+            errors.append(f"REJECT '{name}': code '{code}' does not match. "
+                          f"Correct: name='{name}', code={true_code}. Re-issue with that.")
+        else:
+            sugg = _suggest(name, table)
+            if len(sugg) == 1:
+                cn, cc = sugg[0].split("/")
+                errors.append(f"REJECT '{name}': not a canonical name. Did you mean "
+                              f"name='{cn}', code={cc}? Re-issue with the exact name and code.")
+            elif len(sugg) > 1:
+                errors.append(f"REJECT '{name}': ambiguous, matches {sugg}. "
+                              f"Re-issue with one exact canonical name and its code.")
+            else:
+                errors.append(f"REJECT '{name}': no match in securities table "
+                              f"(partial match found nothing either). Use action=resolve "
+                              f"to search, grep wind/securities.csv, or confirm the name "
+                              f"with the user.")
+    return verified, errors
 
 
 # ===================== mock mode =====================
@@ -142,14 +249,52 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Wind data fetcher (skill: wind)")
     ap.add_argument("--action", required=True, choices=list(ACTIONS),
                     help="data type to fetch")
-    ap.add_argument("--codes", nargs="*", default=[],
-                    help="stock/index codes, e.g. 600519.SH 000858.SZ")
+    ap.add_argument("--pairs", default="",
+                    help='JSON list of {"name","code"} pairs, e.g. '
+                         '[{"name":"贵州茅台","code":"600519.SH"}]. '
+                         "Each pair is verified against securities.csv before fetching.")
+    ap.add_argument("--query", default="",
+                    help="for action=resolve: a partial/full name or code to look up")
     args = ap.parse_args()
 
-    runner = run_real if WIND_MODE == "real" else run_mock
-    lines = runner(args.action, args.codes)
-    print("\n".join(lines))
-    if lines and all(l.startswith(("MISS", "Error")) for l in lines):
+    spec = ACTIONS[args.action]
+
+    # 'resolve' is a pure lookup: return candidate name/code matches.
+    if spec["layout"] == "lookup":
+        lines = resolve(args.query)
+        print("\n".join(lines))
+        if lines and all(l.startswith(("NO MATCH", "Error")) for l in lines):
+            sys.exit(1)
+        return
+
+    # 'single' actions (realtime, fundamentals) need no codes -> no validation.
+    if spec["layout"] == "single":
+        runner = run_real if WIND_MODE == "real" else run_mock
+        lines = runner(args.action, [])
+        print("\n".join(lines))
+        if lines and all(l.startswith(("MISS", "Error")) for l in lines):
+            sys.exit(1)
+        return
+
+    # All other actions require verified (name, code) pairs.
+    try:
+        pairs = json.loads(args.pairs) if args.pairs else []
+    except json.JSONDecodeError:
+        print("Error: --pairs must be valid JSON")
+        sys.exit(1)
+    if not pairs:
+        print('Error: action needs --pairs, e.g. [{"name":"贵州茅台","code":"600519.SH"}]')
+        sys.exit(1)
+
+    codes, errors = validate_pairs(pairs)
+    out_lines = list(errors)
+    if codes:
+        runner = run_real if WIND_MODE == "real" else run_mock
+        out_lines += runner(args.action, codes)
+
+    print("\n".join(out_lines))
+    # Fail the process only if nothing succeeded.
+    if not codes or all(l.startswith(("MISS", "Error", "REJECT")) for l in out_lines):
         sys.exit(1)
 
 

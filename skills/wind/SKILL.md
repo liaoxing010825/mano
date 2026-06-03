@@ -3,33 +3,66 @@ name: wind
 description: Fetch financial data via the WindPy API (market quotes, fundamentals, research reports, consensus estimates). Runnable directly via the skill tool.
 when-to-use: You need to download financial data from Wind, or want to know which WindPy API and fields to use for a given data type.
 executable: fetch.py
-actions: market_data, intraday, realtime, index, moneyflow, fundamentals, financials, dividends, valuation, research_reports, consensus
+actions: resolve, market_data, intraday, realtime, index, moneyflow, fundamentals, financials, dividends, valuation, research_reports, consensus
 ---
 
 # WindPy 数据获取技能
 
-本技能用于获取各类金融数据，**可直接执行取数**（无需先读文档、无需手写 shell 命令）。
+本技能用于获取各类金融数据，**可直接执行取数**（无需手写 shell 命令）。
 
-## 如何取数（推荐：直接调用 skill 工具执行）
+## 代码安全：必须传「规范全称 + 代码」配对，验证通过才取数（重要）
 
-直接用 `skill` 工具执行本技能，传 `action`（+ 多数 action 需要 `codes`），**一步拿到数据文件路径**：
+取数类 action 不接受裸代码，而是要求 `inputs` —— 一组 `{name, code}` 配对。
+技能内部会拿每对去 `data/wind/securities.csv`（证券主表，列 `code,name,industry`）做
+**严格校验**，只有 **name 是规范全称、且 code 与表中完全一致** 才会取数。
+
+这样设计是因为：模型对冷门股的代码常记错（甚至记成另一只真实存在的票，导致静默取错数据）。
+强制 name+code 双确认、由主表背书，可保证取到的数据**绝对正确**。
+
+**校验规则与失败处理**：
+- ✅ 全称 + 正确码 → 取数。例：`{"name":"贵州茅台","code":"600519.SH"}`
+- ❌ 全称 + 错码 → 拒绝，并回显正确码：`Correct: name='洋河股份', code=002304.SZ`
+- ❌ 简称（如"茅台"）→ 拒绝（必须全称），并建议规范名：`Did you mean name='贵州茅台', code=600519.SH?`
+- ❌ 简称命中多条（如"指数"）→ 拒绝，列出候选让你选其一
+- ❌ 表中无此名 → 拒绝，提示 `grep wind/securities.csv` 自查
+
+**被拒后怎么办**：拒绝信息里通常已给出规范全称 + 正确码，**直接照它重发一次**即可。
+**不确定代码时的最优解：先用 `resolve` 查**（见下），拿到规范全称+码再取数，别猜。
+
+## resolve：不确定代码时先查（推荐）
+
+不确定某只票的代码、或只知道简称时，先用 `resolve` 查询，返回所有候选「规范全称 / 代码」：
 
 ```
-skill(name="wind", action="market_data", codes=["600519.SH","000858.SZ"])
-skill(name="wind", action="valuation",   codes=["600519.SH"])
-skill(name="wind", action="realtime")          # 单文件，无需 codes
+skill(name="wind", action="resolve", query="茅台")     # 简称 → 贵州茅台 / 600519.SH
+skill(name="wind", action="resolve", query="酒")       # 模糊 → 列出所有含"酒"的票
+skill(name="wind", action="resolve", query="603168")   # 代码反查 → 莎普爱思 / 603168.SH
+```
+
+`resolve` 是纯查询、无副作用。拿到确切的「规范全称 + 代码」后，再用它作为 `inputs` 取数。
+查无匹配会提示——此时与用户澄清股票名称。
+
+## 如何取数（直接调用 skill 工具执行）
+
+传 `action` + `inputs`（`{name, code}` 配对），**一步拿到数据文件路径**：
+
+```
+skill(name="wind", action="market_data",
+      inputs=[{"name":"贵州茅台","code":"600519.SH"},{"name":"五粮液","code":"000858.SZ"}])
+skill(name="wind", action="valuation", inputs=[{"name":"洋河股份","code":"002304.SZ"}])
+skill(name="wind", action="realtime")          # realtime / fundamentals 无需 inputs
 ```
 
 返回每个文件的相对路径（相对 `data/`，即 shell 的工作目录）+ 大小提示，例如
 `OK 600519.SH daily market data ready: wind/market/600519_SH_daily.csv (121 lines / 9846 bytes)`。
 **不返回数据内容**，随后用 `shell`（grep/head/cat）按需读取这些文件。
 
-为什么走 skill 直接执行而不是自己拼 shell 命令：少一轮调用、参数结构化传入、不会因命令
-拼接/转义出错。底层是本技能目录下的 `fetch.py`。
+底层是本技能目录下的 `fetch.py`（结构化 subprocess 调用，不经 shell 拼接）。
+（Phase 2 真实环境用 `w.wset("sectorconstituent", field=wind_code,sec_name)` 拉全市场代码表。）
 
 ### Action 速查表（11 个）
 
-| action | 数据内容 | 需要 codes | 落盘位置 | 背后 API |
+| action | 数据内容 | 需要 inputs | 落盘位置 | 背后 API |
 |--------|---------|:---:|---------|---------|
 | `market_data` | 日频行情 OHLCV + 估值 | ✓ | `wind/market/{code}_daily.csv` | w.wsd |
 | `intraday` | 当日 5 分钟 K 线 | ✓ | `wind/intraday/{code}_5min.csv` | w.wsi |

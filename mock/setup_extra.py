@@ -271,6 +271,43 @@ def _gen_valuation():
         print(f"OK {path}")
 
 
+# ===================== 8. securities master (name <-> code) =====================
+
+# A name<->code lookup table so the agent never has to guess codes (LLMs get
+# obscure tickers wrong). Codes verified against public sources. Phase 2 would
+# generate this from w.wset("sectorconstituent", field=wind_code,sec_name).
+SECURITIES = [
+    # demo baijiu
+    ("600519.SH", "贵州茅台", "白酒"),
+    ("000858.SZ", "五粮液", "白酒"),
+    ("002304.SZ", "洋河股份", "白酒"),
+    # other consumer / assorted (including obscure names LLMs misremember)
+    ("000596.SZ", "古井贡酒", "白酒"),
+    ("600809.SH", "山西汾酒", "白酒"),
+    ("000568.SZ", "泸州老窖", "白酒"),
+    ("600573.SH", "惠泉啤酒", "啤酒"),
+    ("600600.SH", "青岛啤酒", "啤酒"),
+    ("002507.SZ", "涪陵榨菜", "调味品"),
+    ("600872.SH", "中炬高新", "调味品"),
+    ("603288.SH", "海天味业", "调味品"),
+    ("603168.SH", "莎普爱思", "医药"),
+    ("600267.SH", "海正药业", "医药"),
+    ("001308.SZ", "康冠科技", "电子"),
+    ("300779.SZ", "惠城环保", "环保"),
+    ("399997.SZ", "中证白酒指数", "指数"),
+    ("000001.SH", "上证指数", "指数"),
+]
+
+
+def _gen_securities():
+    path = os.path.join(WIND_DIR, "securities.csv")
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["code", "name", "industry"])
+        w.writerows(SECURITIES)
+    print(f"OK {path}")
+
+
 def setup_extra():
     _ensure_dirs()
     _gen_intraday()
@@ -280,6 +317,7 @@ def setup_extra():
     _gen_financials()
     _gen_dividends()
     _gen_valuation()
+    _gen_securities()
     print("Extended Wind mock data ready.")
 
 
