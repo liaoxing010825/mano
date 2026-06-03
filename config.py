@@ -1,0 +1,70 @@
+"""Global configuration: API, paths, and agent guardrail thresholds.
+
+Phase 1 (cloud validation) uses an OpenAI-compatible gateway. Migrating to the
+on-device daemon in Phase 2 means changing BASE_URL only.
+"""
+import os
+
+# ========== model / API ==========
+# The gateway uses an OpenAI-compatible interface with unified auth; the key is
+# read from ANTHROPIC_API_KEY. Standard DASHSCOPE_API_KEY / OPENAI_API_KEY are
+# accepted as fallbacks.
+API_KEY = (
+    os.environ.get("DASHSCOPE_API_KEY")
+    or os.environ.get("ANTHROPIC_API_KEY")
+    or os.environ.get("OPENAI_API_KEY")
+    or ""
+)
+BASE_URL = os.environ.get("AGENT_BASE_URL", "https://llm-gateway.mlamp.cn/v1")
+MODEL = os.environ.get("AGENT_MODEL", "qwen3.6-flash")
+
+# Phase 2 hook: native = native tools param; prompt = schema injected into the
+# system prompt + regex-parsed tool calls.
+TOOL_CALL_MODE = os.environ.get("TOOL_CALL_MODE", "native")
+
+# ========== agent guardrails ==========
+MAX_TURNS = 20                  # max tool-call turns
+MAX_CONTEXT_TOKENS = 30000      # context token ceiling
+COMPACT_THRESHOLD = 0.8         # compact at 80% of the ceiling
+MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold
+# A bare `cat` of a file larger than this returns guidance (targeted-read
+# templates) instead of dumping/truncating it — mirrors Claude Code's Read tool,
+# where hitting a limit teaches the model the next step rather than flooding the
+# context. Tied to the output threshold: anything that would be truncated anyway
+# is better read in a targeted way.
+SHELL_CAT_GUARD_BYTES = MAX_OUTPUT_CHARS
+SHELL_TIMEOUT = 30             # shell command timeout (seconds)
+MAX_REPEAT_CALLS = 3            # max identical consecutive tool calls
+
+# ========== paths ==========
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+
+# The shell tool's cwd is fixed to data/, so the agent uses paths relative to it,
+# e.g. wind/market/600519_SH_daily.csv, memory/history.md.
+SHELL_CWD = DATA_DIR
+
+# ========== quant tool (Kronos) ==========
+# mock  = return fixed signals (zero deps; for testing agent orchestration).
+# kronos = run the real Kronos model via a subprocess in a torch-enabled venv.
+QUANT_MODE = os.environ.get("QUANT_MODE", "mock")
+
+# Kronos lives in its own torch venv; the agent process has no torch, so the
+# quant tool shells out to KRONOS_PYTHON running tools/kronos_runner.py.
+KRONOS_PYTHON = os.environ.get(
+    "KRONOS_PYTHON", "/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python"
+)
+KRONOS_DIR = os.environ.get("KRONOS_DIR", "/Users/mlamp/Projects/Kronos")
+KRONOS_TOKENIZER_DIR = os.environ.get(
+    "KRONOS_TOKENIZER_DIR",
+    os.path.join(KRONOS_DIR, "_local_models", "Kronos-Tokenizer-base"),
+)
+KRONOS_MODEL_DIR = os.environ.get(
+    "KRONOS_MODEL_DIR", os.path.join(KRONOS_DIR, "_local_models", "Kronos-small")
+)
+KRONOS_DEVICE = os.environ.get("KRONOS_DEVICE", "mps")   # mps / cuda / cpu
+KRONOS_PRED_LEN = int(os.environ.get("KRONOS_PRED_LEN", "5"))   # forecast horizon (days)
+KRONOS_RUNS = int(os.environ.get("KRONOS_RUNS", "3"))          # sampling runs for confidence
+KRONOS_LOOKBACK_MAX = int(os.environ.get("KRONOS_LOOKBACK_MAX", "512"))
+KRONOS_TIMEOUT = int(os.environ.get("KRONOS_TIMEOUT", "180"))  # subprocess timeout (s)
+
