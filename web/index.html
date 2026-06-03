@@ -190,6 +190,7 @@ async function loadSessionList(){
 async function openSession(id){
   if(busy)return;
   sessionId=id;
+  setUrlSid(id);
   clearChat();
   try{
     const r=await fetch('/api/session?id='+encodeURIComponent(id));
@@ -209,8 +210,17 @@ async function openSession(id){
 }
 function newChat(){
   if(busy)return;
-  sessionId=null;showEmpty();loadSessionList();input.focus();
+  sessionId=null;showEmpty();loadSessionList();setUrlSid(null);input.focus();
 }
+
+// Reflect the current session id in the URL (?sid=...), so refresh/share lands
+// on the same conversation. Pure client-side via History API.
+function setUrlSid(id){
+  const url=new URL(window.location);
+  if(id)url.searchParams.set('sid',id); else url.searchParams.delete('sid');
+  window.history.replaceState({}, '', url);
+}
+function urlSid(){ return new URL(window.location).searchParams.get('sid'); }
 
 // ---------- send ----------
 async function send(){
@@ -232,7 +242,7 @@ async function send(){
         const line=part.replace(/^data: /,'');
         if(line==='[DONE]'){done=true;break;}
         let ev;try{ev=JSON.parse(line);}catch(e){continue;}
-        if(ev.type==='session'){sessionId=ev.session_id;}
+        if(ev.type==='session'){sessionId=ev.session_id;setUrlSid(sessionId);}
         else if(ev.type==='final'){finalText=ev.text;finalStats={turns:ev.turns,tool_calls:ev.tool_calls,peak_tokens:ev.peak_tokens};renderFinal(el,steps,typing,finalText,finalStats);}
         else if(ev.type==='error'){renderFinal(el,steps,typing,'[错误] '+ev.text,null);el.classList.add('err');}
         else renderStepEvent(steps,ev,ctx);
@@ -252,7 +262,9 @@ sendBtn.addEventListener('click',send);
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
 document.getElementById('newchat').addEventListener('click',newChat);
 loadSessionList();
-input.focus();
+// Restore the session named in the URL (?sid=...) on load, if any.
+const _sid=urlSid();
+if(_sid)openSession(_sid); else input.focus();
 </script>
 </body>
 </html>
