@@ -1,25 +1,33 @@
 """Skill registry + loader — progressive disclosure (mirrors Claude Code).
 
-A skill is a folder under skills/ containing a SKILL.md file:
+A skill is a folder under skills/ containing a SKILL.md file, optionally plus a
+bundled executable script:
 
     skills/
       wind/
         SKILL.md      # YAML frontmatter + markdown body
+        fetch.py      # optional executable (declared via `executable:` frontmatter)
 
-Progressive disclosure, the whole point:
-  - At discovery, only the frontmatter (name + description) is read and shown to
-    the model in the system prompt roster. Cheap on tokens.
-  - The full markdown body is loaded lazily, only when the model invokes the
-    skill via the `skill` tool. That body then enters the conversation.
+Two ways to use a skill:
+  - Read its docs (progressive disclosure): only frontmatter (name + description)
+    sits in the system prompt; the full body loads lazily when invoked. Cheap.
+  - Execute it directly: if the skill declares an `executable`, the skill tool can
+    run it with STRUCTURED args (subprocess list, never a shell string) and return
+    the result in one step — fewer tool rounds, no shell-quoting failures.
 
 This file is dependency-free (hand-rolled frontmatter parser) so the agent's
 runtime stays minimal.
 """
 import os
+import subprocess
+import sys
 
 SKILLS_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# name -> {"description", "when_to_use", "path"}  (body NOT held in memory)
+# Timeout for a skill's executable (seconds).
+_EXEC_TIMEOUT = 60
+
+# name -> {"description", "when_to_use", "path", "executable", "actions"}
 _REGISTRY: dict[str, dict] = {}
 
 
@@ -58,10 +66,18 @@ def _scan() -> None:
         with open(skill_md, "r", encoding="utf-8") as f:
             fm, _ = _parse_frontmatter(f.read())
         name = fm.get("name", entry)
+        # Optional executable: a script in the skill dir the skill tool can run
+        # directly with structured args (frontmatter `executable: fetch.py`).
+        exe = fm.get("executable", "")
+        exe_path = os.path.join(skill_dir, exe) if exe else ""
+        # Optional `actions:` lists the valid --action values, for the tool schema.
+        actions = [a.strip() for a in fm.get("actions", "").split(",") if a.strip()]
         _REGISTRY[name] = {
             "description": fm.get("description", ""),
             "when_to_use": fm.get("when-to-use", fm.get("when_to_use", "")),
             "path": skill_md,
+            "executable": exe_path,
+            "actions": actions,
         }
 
 
@@ -101,6 +117,50 @@ def get_body(name: str, args: str = "") -> str:
     body = body.replace("${SKILL_DIR}", os.path.dirname(path))
     body = body.replace("$ARGUMENTS", args)
     return body
+
+
+def has_executable(name: str) -> bool:
+    return bool(_REGISTRY.get(name, {}).get("executable"))
+
+
+def get_actions(name: str) -> list[str]:
+    return _REGISTRY.get(name, {}).get("actions", [])
+
+
+def get_executable_skills() -> list[str]:
+    return [n for n, m in _REGISTRY.items() if m.get("executable")]
+
+
+def run_executable(name: str, action: str, codes: list[str]) -> str:
+    """Run a skill's bundled executable with STRUCTURED args.
+
+    Uses a subprocess argument list (never a shell string), so there is no command
+    string for the model to mis-quote — this is the reliability win over having the
+    model assemble a `shell` command itself.
+
+    Convention: the executable takes `--action <action> --codes <c1> <c2> ...`.
+    """
+    meta = _REGISTRY.get(name)
+    if not meta or not meta.get("executable"):
+        return f"Error: skill '{name}' has no executable."
+    exe = meta["executable"]
+    if not os.path.isfile(exe):
+        return f"Error: skill executable not found: {exe}"
+
+    cmd = [sys.executable, exe, "--action", action]
+    if codes:
+        cmd += ["--codes", *codes]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=_EXEC_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return f"Error: skill '{name}' executable timed out ({_EXEC_TIMEOUT}s)"
+    out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if proc.returncode != 0 and not out:
+        return f"Error: skill '{name}' executable failed: {err or 'exit ' + str(proc.returncode)}"
+    return out if out else (err or "(no output)")
 
 
 # Discover on import.

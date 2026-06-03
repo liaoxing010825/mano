@@ -36,7 +36,9 @@ agent 自主编排工具完成——下载数据到本地文件、用 shell 按�
 
 ```
 mano-alto/
-├── agent.py              # while-true 主循环：护栏 + compaction + tool 容错 + token 计数
+├── agent.py              # Conversation 类（跨轮次持久 messages）+ 多轮 loop；CLI/REPL 入口
+├── server.py            # 网页后端：stdlib HTTP + SSE 流式，按 session 持有 Conversation
+├── web/index.html       # 聊天前端：流式显示工具步骤 + markdown 渲染 + 多轮追问
 ├── config.py             # 全部配置（API / 路径 / 护栏阈值 / Kronos 参数）
 ├── prompts.py            # system prompt 模板（tool 清单 + skill 清单从各自 registry 注入）
 ├── tools/
@@ -52,11 +54,14 @@ mano-alto/
 │   └── wind/             # 第一个 skill：自包含能力包
 │       ├── SKILL.md      # 知识：WindPy API 参考 + 「如何取数（跑 fetch.py）」
 │       └── fetch.py      # 可执行：取数脚本（mock/real 双模式），agent 用 shell 运行
-├── mock/setup_mock.py    # 生成 mock 数据到 data/（行情/研报/一致预期/基本面/memory）
+├── mock/
+│   ├── setup_mock.py     # 生成基础 mock 数据（行情/研报/一致预期/基本面/memory），并调 setup_extra
+│   └── setup_extra.py    # 生成扩展 mock 数据（分钟/实时/指数/资金流/财务/分红/估值），确定性
 ├── scratch/
 │   └── kronos_pipeline_probe.py  # 一次性验证脚本（Wind→Kronos 链路），非 agent 一部分
 ├── data/                 # agent 工作区（运行时生成）
-│   ├── wind/{market,reports,consensus}/  # 原始数据；fundamentals.json
+│   ├── wind/             # 原始数据：market/reports/consensus/intraday/realtime/index/
+│   │                     #   moneyflow/financials/dividends/valuation/ + fundamentals.json
 │   ├── processed/        # 预处理特征（目前由 quant tool 内部处理，未落盘）
 │   ├── output/           # 报告输出
 │   └── memory/           # preferences.md / history.md / watchlist.md（暂未接入 loop）
@@ -77,12 +82,20 @@ mano-alto/
 
 | skill | 作用 | 关键点 |
 |-------|------|--------|
-| `wind` | 取金融数据（行情/研报/一致预期/基本面） | **自包含**：SKILL.md（WindPy API 知识）+ `fetch.py`（可执行取数脚本）。agent 读 SKILL.md → 用 shell 跑 `fetch.py` 取数 → shell 读文件。知识与执行合一。 |
+| `wind` | 取金融数据（11 个 action） | **自包含且可直接执行**：`skill(name=wind, action=..., codes=[...])` 一步取数（走结构化 subprocess，不用模型拼 shell）。也可只传 name 读 SKILL.md 文档。知识(SKILL.md)+执行(fetch.py)合一。 |
+
+**wind 的 11 个 action**（mock 数据已配齐，叙事一致：茅台强 / 五粮液稳 / 洋河弱）：
+- 行情类：`market_data`(日频) `intraday`(5分钟) `realtime`(盘口快照) `index`(指数) `moneyflow`(主力/北向资金)
+- 财务估值类：`fundamentals`(基本面快照) `financials`(分季营收利润趋势) `dividends`(分红送配) `valuation`(PE/PB分位)
+- 研究类：`research_reports`(研报摘要) `consensus`(一致预期)
+- 落盘位置 + 背后真实 WindPy API（wsd/wss/wsi/wsq）见 `skills/wind/SKILL.md` 的 Action 速查表。
+- 加新 action = 在 `fetch.py` 的 `ACTIONS` 表加一行 + frontmatter `actions:` 加名字 + 配 mock 数据。
 
 **tool vs skill 区别**（对齐 Claude Code）：
 - **tool** = 可执行函数，schema 常驻 system prompt（始终可见）。
-- **skill** = 一份 markdown 指令 + 可选脚本，**渐进式披露**：平时系统 prompt 只有名字+描述（省 token），
-  正文只在模型调 `skill` 工具时才注入上下文。加 skill = 建一个 `SKILL.md` 文件，自动被发现。
+- **skill** = 一份 markdown 指令 + 可选可执行脚本，**渐进式披露**：平时系统 prompt 只有名字+描述（省 token）。
+  可执行 skill 支持 `skill(name, action, codes)` 直接跑(声明 `executable:` + `actions:` frontmatter)；
+  或 `skill(name)` 读正文。加 skill = 建一个 `SKILL.md`（+可选脚本），自动被发现。
 - 经验法则：**加确定性能力 → 写 tool；加「怎么做某事」的知识（可带脚本）→ 写 skill。**
 
 ### wind skill 取数流程（自包含）
@@ -123,18 +136,42 @@ Kronos 权重：本地 `/Users/mlamp/Projects/Kronos/_local_models/{Kronos-Token
 # 0. 一次性：初始化 mock 数据（120 根日线/票 + 研报 + 一致预期 + memory）
 python3 mock/setup_mock.py
 
-# 1. 默认 mock 模式
+# 1. 单次提问（one-shot，默认 mock 模式）
 python3 agent.py "帮我准备茅台、五粮液、洋河三只票的晨会要点"
 
-# 2. 真实 Kronos 模式（需 venv + 本地权重）
+# 2. 多轮 REPL（不带参数 → 交互式，可连续追问）
+python3 agent.py
+
+# 3. 网页版（多轮对话 + 流式显示工具步骤）
+python3 server.py                       # http://127.0.0.1:8800
+QUANT_MODE=kronos PORT=8800 python3 server.py   # 网页版用真实 Kronos
+
+# 4. 真实 Kronos 模式（CLI，需 venv + 本地权重）
 QUANT_MODE=kronos python3 agent.py "用量化模型分析茅台五粮液洋河，给交易信号和建议"
 
-# 3. 单独测某个 tool（不走 LLM）
+# 5. 单独测某个 tool（不走 LLM）
 python3 -c "from tools import dispatch; print(dispatch('quant', {'codes':['600519.SH']}))"
 
-# 4. 直接验证 Kronos 链路（绕过 agent）
+# 6. 直接验证 Kronos 链路（绕过 agent）
 /Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python scratch/kronos_pipeline_probe.py
 ```
+
+## 多轮对话 + 网页版（agent.py / server.py / web/）
+
+机制对齐 Claude Code：**一个跨轮次持续增长的扁平 messages 数组，只追加（compaction 除外），
+每次模型调用都传完整历史**，所以用户拿到数据后可以接着追问，模型记得上下文。
+
+- `Conversation` 类（agent.py）持有 `self.messages`，跨 `send()` 调用保留。**关键**：无 tool_call 时
+  把最终回答也 append 进历史——这是多轮能接上的前提（之前的一次性版本没存，会断）。
+- `send(user_input)` 是**生成器**，逐事件 yield：`tool_call` / `tool_result` / `compaction` /
+  `final`（带 turns/tool_calls/peak_tokens）/ `error`。CLI、REPL、网页三种前端都消费同一套事件。
+- `server.py`：stdlib `ThreadingHTTPServer` + SSE，零外部依赖。内存 `{session_id: Conversation}`，
+  每 session 一把锁串行化该会话的多次请求。`POST /api/chat {session_id?, message}` 流式回事件；
+  新会话在首个 `session` 事件里返回 session_id。
+- `web/index.html`：纯前端（无构建），fetch + ReadableStream 读 SSE，工具步骤可展开看 args/结果，
+  最终回答走轻量 markdown 渲染（标题/表格/加粗/代码）。前端保存 session_id 实现多轮。
+- 已验证：第二轮用代词追问（"那它的评级…"）时模型 **0 次 tool 调用**，直接用第一轮已取的数据作答。
+
 
 ## Agent Loop 关键实现（agent.py）
 

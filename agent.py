@@ -1,12 +1,22 @@
-"""Agent main loop — lightweight while-true architecture (Claude Code style).
+"""Agent core — stateful multi-turn conversation (Claude Code style).
 
-Guardrails: max turns, context compaction, repeated-call detection, tool fault
-tolerance. Compaction aligns on message boundaries so an assistant(tool_calls)
-message is never split from its tool results (which would 400 the API).
+The conversation is one flat, append-only message list that persists across user
+turns; every model call sees the full prior history, so follow-up questions can
+reference earlier results. This mirrors Claude Code's design: a growing messages
+array, shrunk only by compaction.
 
-Token accounting: we use the server-reported usage.prompt_tokens (the real
-tokenizer count) as the authoritative context-size signal, with a cheap local
-estimate only as a fallback before the first request.
+`Conversation.send(user_input)` is a generator that yields structured events
+(tool_call, tool_result, compaction, final, error) so a CLI or web UI can render
+the agent's work as it happens. The final assistant answer is appended to the
+history — that is what makes the next turn coherent.
+
+Guardrails per send: max turns, repeated-call detection, tool fault tolerance.
+Compaction keeps the growing history under the context ceiling and aligns on
+message boundaries so an assistant(tool_calls) message is never split from its
+tool results (which would 400 the API).
+
+Token accounting uses the server-reported usage.prompt_tokens (the real tokenizer
+count); a cheap local estimate is only a fallback before the first request.
 """
 import json
 
@@ -108,133 +118,189 @@ def _serialize_assistant(msg) -> dict:
     return out
 
 
-# ========== main loop ==========
+# ========== tool execution ==========
+
+def _execute_tool_call(tc, recent_calls: list) -> tuple[str, bool]:
+    """Run one tool call with fault tolerance. Returns (result_text, parse_ok)."""
+    tool_name = tc.function.name
+    raw_args = tc.function.arguments
+
+    if not has_tool(tool_name):
+        return f"Error: tool '{tool_name}' does not exist. Available: {get_tool_names()}", False
+
+    try:
+        tool_args = json.loads(raw_args) if raw_args else {}
+    except json.JSONDecodeError:
+        return f"Error: malformed argument JSON: {raw_args[:200]}", False
+
+    call_sig = f"{tool_name}:{json.dumps(tool_args, sort_keys=True, ensure_ascii=False)}"
+    if recent_calls.count(call_sig) >= MAX_REPEAT_CALLS:
+        return f"Error: same operation repeated {MAX_REPEAT_CALLS} times, try another approach.", True
+
+    recent_calls.append(call_sig)
+    if len(recent_calls) > 10:
+        recent_calls.pop(0)
+    try:
+        return dispatch(tool_name, tool_args), True
+    except Exception as e:  # noqa: BLE001
+        return f"Error: tool execution failed: {e}", True
+
+
+# ========== conversation ==========
+
+class Conversation:
+    """A stateful multi-turn agent conversation.
+
+    Holds the persistent message history. Call send(user_input) for each user
+    turn; it yields events and, on completion, leaves the new user message,
+    assistant tool steps, and final answer appended to history so the next send
+    has full context.
+    """
+
+    def __init__(self):
+        system_prompt = build_system_prompt(get_roster(), get_skill_roster())
+        self.messages: list = [{"role": "system", "content": system_prompt}]
+        self.peak_tokens = estimate_tokens(self.messages)
+
+    def send(self, user_input: str):
+        """Run one user turn. Generator yielding event dicts:
+
+          {"type": "tool_call",   "tool", "args", "turn"}
+          {"type": "tool_result", "tool", "result", "turn"}
+          {"type": "compaction",  "tokens"}
+          {"type": "final",       "text", "turns", "tool_calls", "peak_tokens"}
+          {"type": "error",       "text"}
+
+        The final assistant answer is appended to history before "final" is
+        yielded, making follow-up turns coherent.
+        """
+        self.messages.append({"role": "user", "content": user_input})
+
+        turn_count = 0
+        tool_calls_made = 0
+        recent_calls: list[str] = []
+        current_tokens = estimate_tokens(self.messages)
+
+        while True:
+            if turn_count >= MAX_TURNS:
+                text = "[system] Max turn limit reached, stopping."
+                self.messages.append({"role": "assistant", "content": text})
+                yield {"type": "final", "text": text, "turns": turn_count,
+                       "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens}
+                return
+
+            if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
+                self.messages = compact(self.messages)
+                current_tokens = estimate_tokens(self.messages)
+                yield {"type": "compaction", "tokens": current_tokens}
+
+            try:
+                response = client.chat.completions.create(
+                    model=MODEL,
+                    messages=self.messages,
+                    tools=get_schemas(),
+                    tool_choice="auto",
+                )
+            except Exception as e:  # noqa: BLE001
+                # Roll back the dangling user message so the session stays usable.
+                yield {"type": "error", "text": f"Model call failed: {e}"}
+                return
+
+            if response.usage and response.usage.prompt_tokens:
+                current_tokens = response.usage.prompt_tokens
+                self.peak_tokens = max(self.peak_tokens, current_tokens)
+
+            assistant_msg = response.choices[0].message
+
+            # No tool call -> final answer for this turn.
+            if not assistant_msg.tool_calls:
+                final = assistant_msg.content or ""
+                self.messages.append({"role": "assistant", "content": final})
+                yield {"type": "final", "text": final, "turns": turn_count,
+                       "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens}
+                return
+
+            self.messages.append(_serialize_assistant(assistant_msg))
+
+            for tc in assistant_msg.tool_calls:
+                tool_calls_made += 1
+                yield {"type": "tool_call", "tool": tc.function.name,
+                       "args": tc.function.arguments, "turn": turn_count}
+
+                result, _parse_ok = _execute_tool_call(tc, recent_calls)
+
+                self.messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "name": tc.function.name,
+                    "content": result,
+                })
+                yield {"type": "tool_result", "tool": tc.function.name,
+                       "result": result, "turn": turn_count}
+
+            turn_count += 1
+
+
+# ========== CLI wrapper (back-compat) ==========
 
 def agent_loop(user_input: str, verbose: bool = True) -> dict:
-    """Run the agent. Returns {final, turns, tool_trace, peak_tokens}.
-
-    tool_trace records every tool call (tool/args/parse_ok/result preview) for the
-    eval layer — the basis of the layered evaluation.
-    """
-    system_prompt = build_system_prompt(get_roster(), get_skill_roster())
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_input},
-    ]
-
-    turn_count = 0
-    recent_calls: list[str] = []
+    """One-shot helper over Conversation. Returns {final, turns, tool_trace, peak_tokens}."""
+    convo = Conversation()
+    final_text = ""
+    turns = 0
     tool_trace: list[dict] = []
-    # current_tokens drives the compaction trigger; it tracks the latest known
-    # context size. peak_tokens is a monotonic max kept only for reporting.
-    current_tokens = estimate_tokens(messages)  # fallback until first server count
-    peak_tokens = current_tokens
-
-    while True:
-        if turn_count >= MAX_TURNS:
-            return _result("[system] Max turn limit reached, stopping.", turn_count, tool_trace, peak_tokens)
-
-        if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
+    for ev in convo.send(user_input):
+        if ev["type"] == "tool_call" and verbose:
+            print(f"[turn {ev['turn']}] {ev['tool']}({ev['args'][:80]})")
+        elif ev["type"] == "tool_result":
+            tool_trace.append({"tool": ev["tool"], "result_preview": ev["result"][:200]})
             if verbose:
-                print(f"[compaction] tokens~{current_tokens}, compacting")
-            messages = compact(messages)
-            current_tokens = estimate_tokens(messages)
-
-        try:
-            response = client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                tools=get_schemas(),
-                tool_choice="auto",
-            )
-        except Exception as e:  # noqa: BLE001
-            return _result(f"[system] Model call failed: {e}", turn_count, tool_trace, peak_tokens)
-
-        # Authoritative token count from the server tokenizer (input side).
-        if response.usage and response.usage.prompt_tokens:
-            current_tokens = response.usage.prompt_tokens
-            peak_tokens = max(peak_tokens, current_tokens)
-
-        assistant_msg = response.choices[0].message
-
-        # No tool call -> task complete.
-        if not assistant_msg.tool_calls:
-            final = assistant_msg.content or ""
+                print(f"    -> {ev['result'][:100]}")
+        elif ev["type"] == "compaction" and verbose:
+            print(f"[compaction] tokens~{ev['tokens']}")
+        elif ev["type"] == "final":
+            final_text, turns = ev["text"], ev["turns"]
             if verbose:
-                print(f"\n{'=' * 60}\n{final}\n{'=' * 60}")
-            return _result(final, turn_count, tool_trace, peak_tokens)
-
-        messages.append(_serialize_assistant(assistant_msg))
-
-        for tc in assistant_msg.tool_calls:
-            tool_name = tc.function.name
-            raw_args = tc.function.arguments
-            parse_ok = True
-            tool_args: dict | None = {}
-
-            if not has_tool(tool_name):
-                result = f"Error: tool '{tool_name}' does not exist. Available: {get_tool_names()}"
-                parse_ok = False
-            else:
-                try:
-                    tool_args = json.loads(raw_args) if raw_args else {}
-                except json.JSONDecodeError:
-                    result = f"Error: malformed argument JSON: {raw_args[:200]}"
-                    parse_ok = False
-                    tool_args = None
-
-                if parse_ok:
-                    call_sig = f"{tool_name}:{json.dumps(tool_args, sort_keys=True, ensure_ascii=False)}"
-                    if recent_calls.count(call_sig) >= MAX_REPEAT_CALLS:
-                        result = f"Error: same operation repeated {MAX_REPEAT_CALLS} times, try another approach."
-                    else:
-                        recent_calls.append(call_sig)
-                        if len(recent_calls) > 10:
-                            recent_calls.pop(0)
-                        try:
-                            result = dispatch(tool_name, tool_args)
-                        except Exception as e:  # noqa: BLE001
-                            result = f"Error: tool execution failed: {e}"
-
-            tool_trace.append({
-                "turn": turn_count,
-                "tool": tool_name,
-                "args_raw": raw_args,
-                "parse_ok": parse_ok,
-                "result_preview": result[:200],
-            })
+                print(f"\n{'=' * 60}\n{final_text}\n{'=' * 60}")
+        elif ev["type"] == "error":
+            final_text = f"[system] {ev['text']}"
             if verbose:
-                print(f"[turn {turn_count}] {tool_name}({raw_args[:80]}) -> {result[:100]}")
-
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "name": tool_name,
-                "content": result,
-            })
-
-        turn_count += 1
-
-
-def _result(final: str, turns: int, trace: list, peak: int) -> dict:
-    return {
-        "final": final,
-        "turns": turns,
-        "tool_trace": trace,
-        "peak_tokens": peak,
-    }
+                print(final_text)
+    return {"final": final_text, "turns": turns,
+            "tool_trace": tool_trace, "peak_tokens": convo.peak_tokens}
 
 
 if __name__ == "__main__":
     import sys
 
-    user_input = (
-        " ".join(sys.argv[1:])
-        if len(sys.argv) > 1
-        else "Prepare morning-meeting notes for Moutai, Wuliangye, and Yanghe: "
-             "latest prices, research views, and consensus changes."
-    )
-    print(f"[user] {user_input}\n")
-    out = agent_loop(user_input)
-    print(f"\n[stats] turns={out['turns']} peak_tokens={out['peak_tokens']} "
-          f"tool_calls={len(out['tool_trace'])}")
+    if len(sys.argv) > 1:
+        # One-shot mode: single question from argv.
+        out = agent_loop(" ".join(sys.argv[1:]))
+        print(f"\n[stats] turns={out['turns']} peak_tokens={out['peak_tokens']} "
+              f"tool_calls={len(out['tool_trace'])}")
+    else:
+        # Interactive multi-turn REPL.
+        print("Multi-turn agent. Type your question; Ctrl-C or 'exit' to quit.\n")
+        convo = Conversation()
+        try:
+            while True:
+                user_input = input("you> ").strip()
+                if user_input.lower() in {"exit", "quit"}:
+                    break
+                if not user_input:
+                    continue
+                for ev in convo.send(user_input):
+                    if ev["type"] == "tool_call":
+                        print(f"  · {ev['tool']}({ev['args'][:70]})")
+                    elif ev["type"] == "tool_result":
+                        print(f"    -> {ev['result'][:90]}")
+                    elif ev["type"] == "compaction":
+                        print(f"  [compaction -> ~{ev['tokens']} tokens]")
+                    elif ev["type"] == "final":
+                        print(f"\n{ev['text']}\n")
+                        print(f"[turns={ev['turns']} tool_calls={ev['tool_calls']} "
+                              f"peak_tokens={ev['peak_tokens']}]\n")
+                    elif ev["type"] == "error":
+                        print(f"[error] {ev['text']}\n")
+        except (KeyboardInterrupt, EOFError):
+            print("\nbye")

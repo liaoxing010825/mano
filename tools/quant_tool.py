@@ -1,9 +1,14 @@
 """quant tool — financial quant model signals (mock + Kronos dual mode).
 
-Design (option B): the tool takes only stock codes. All the deterministic data
-plumbing — adapting raw Wind CSVs to Kronos input, building the time axis,
-multi-run sampling, deriving a signal — happens INSIDE the tool, not in the LLM.
-The agent never writes preprocessing code; it just asks for signals.
+Data flow: the agent must first fetch market data (via the wind skill), whose
+tool result reports the saved CSV path. That path is then passed into quant as
+`inputs[].path`. quant does NOT guess file locations — the path comes from the
+prior fetch result, which enforces the correct order (no fetch -> no path -> no
+quant) and keeps the pipeline file-driven.
+
+Inside the tool (option B): adapting the Wind CSV to Kronos input, building the
+time axis, multi-run sampling, and deriving the signal all happen here, not in
+the LLM. The agent just supplies code+path pairs.
 
 Modes (config.QUANT_MODE):
   - mock   : fixed signals, zero dependencies. For testing agent orchestration.
@@ -42,9 +47,25 @@ _MOCK_SIGNALS = {
 }
 
 
-def _run_mock(codes: list) -> str:
+def _resolve(path: str) -> str:
+    """Resolve a fetch-reported path. Wind reports paths relative to data/ (the
+    shell cwd), so a relative path is joined onto DATA_DIR."""
+    return path if os.path.isabs(path) else os.path.join(DATA_DIR, path)
+
+
+def _run_mock(inputs: list) -> str:
     lines = []
-    for code in codes:
+    for item in inputs:
+        code = item.get("code", "")
+        path = item.get("path", "")
+        # Enforce the same data dependency as kronos mode: a real fetched file
+        # must exist, so the order (fetch -> quant) holds in both modes.
+        if not path:
+            lines.append(f"{code}: no path provided (fetch market data first)")
+            continue
+        if not os.path.exists(_resolve(path)):
+            lines.append(f"{code}: file not found at {path} (fetch market data first)")
+            continue
         s = _MOCK_SIGNALS.get(code)
         if s:
             lines.append(
@@ -53,13 +74,30 @@ def _run_mock(codes: list) -> str:
             )
         else:
             lines.append(f"{code}: no mock signal available")
-    return "\n".join(lines) if lines else "no codes provided"
+    return "\n".join(lines) if lines else "no inputs provided"
 
 
-def _run_kronos(codes: list, pred_len: int) -> str:
+def _run_kronos(inputs: list, pred_len: int) -> str:
+    # Resolve paths and surface missing files before spawning the subprocess.
+    resolved = []
+    missing = []
+    for item in inputs:
+        code = item.get("code", "")
+        path = item.get("path", "")
+        if not path:
+            missing.append(f"{code}: no path provided (fetch market data first)")
+            continue
+        abs_path = _resolve(path)
+        if not os.path.exists(abs_path):
+            missing.append(f"{code}: file not found at {path} (fetch market data first)")
+            continue
+        resolved.append({"code": code, "path": abs_path})
+
+    if not resolved:
+        return "\n".join(missing) or "no valid inputs provided"
+
     cfg = {
-        "market_dir": os.path.join(DATA_DIR, "wind", "market"),
-        "codes": codes,
+        "inputs": resolved,
         "pred_len": pred_len,
         "runs": KRONOS_RUNS,
         "device": KRONOS_DEVICE,
@@ -94,7 +132,8 @@ def _run_kronos(codes: list, pred_len: int) -> str:
         return f"Error: could not parse Kronos output: {proc.stdout[:200]}"
 
     lines = []
-    for code in codes:
+    for item in resolved:
+        code = item["code"]
         if code in out.get("signals", {}):
             s = out["signals"][code]
             lines.append(
@@ -105,41 +144,53 @@ def _run_kronos(codes: list, pred_len: int) -> str:
             )
         elif code in out.get("errors", {}):
             lines.append(f"{code}: Error - {out['errors'][code]}")
-    return "\n".join(lines) if lines else "Kronos returned no signals"
+    return "\n".join(lines + missing) if (lines or missing) else "Kronos returned no signals"
 
 
 @register_tool(
     name="quant",
-    summary="Run the quant model to get a trading signal (direction + confidence) per stock.",
+    summary="Run the quant model on fetched market-data files to get a trading signal per stock.",
     description=(
-        "Generate quant trading signals for the given stocks. Returns each stock's "
-        "signal direction (bullish / neutral / bearish) and a confidence score. "
-        "The tool reads the already-downloaded market data internally — you only "
-        "need to provide the stock codes. Make sure market data has been downloaded "
-        "via the wind tool first."
+        "Generate quant trading signals (bullish / neutral / bearish + confidence) "
+        "from market-data files. You must fetch the market data first (wind skill, "
+        "action=market_data); its result reports each saved CSV path. Pass those "
+        "code+path pairs here as `inputs`. The tool reads the files and runs the "
+        "model internally — do not preprocess the data yourself."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "codes": {
+            "inputs": {
                 "type": "array",
-                "items": {"type": "string"},
-                "description": "Stock codes, e.g. ['600519.SH', '000858.SZ'].",
+                "description": "One entry per stock, using paths reported by the wind fetch result.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "code": {"type": "string", "description": "Stock code, e.g. 600519.SH."},
+                        "path": {
+                            "type": "string",
+                            "description": "Market-data CSV path from the fetch result, "
+                                           "e.g. wind/market/600519_SH_daily.csv.",
+                        },
+                    },
+                    "required": ["code", "path"],
+                },
             },
             "pred_len": {
                 "type": "integer",
                 "description": "Forecast horizon in trading days (default 5).",
             },
         },
-        "required": ["codes"],
+        "required": ["inputs"],
     },
 )
 def tool_quant(args: dict) -> str:
-    codes = args.get("codes", []) or []
-    if not codes:
-        return "Error: no stock codes provided"
+    inputs = args.get("inputs", []) or []
+    if not inputs:
+        return ("Error: no inputs provided. Fetch market data first "
+                "(wind skill, action=market_data), then pass the code+path pairs.")
     pred_len = args.get("pred_len") or KRONOS_PRED_LEN
 
     if QUANT_MODE == "kronos":
-        return _run_kronos(codes, pred_len)
-    return _run_mock(codes)
+        return _run_kronos(inputs, pred_len)
+    return _run_mock(inputs)

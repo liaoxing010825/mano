@@ -1,40 +1,53 @@
 ---
 name: wind
-description: How to fetch financial data via the WindPy API (market quotes, fundamentals, research reports, consensus estimates).
+description: Fetch financial data via the WindPy API (market quotes, fundamentals, research reports, consensus estimates). Runnable directly via the skill tool.
 when-to-use: You need to download financial data from Wind, or want to know which WindPy API and fields to use for a given data type.
+executable: fetch.py
+actions: market_data, intraday, realtime, index, moneyflow, fundamentals, financials, dividends, valuation, research_reports, consensus
 ---
 
 # WindPy 数据获取技能
 
-本技能让你获取各类金融数据。它**自带一个取数脚本** `fetch.py`，你读完本说明后，
-**用 shell 工具运行该脚本**即可把数据下载到本地文件，再按需读取。
+本技能用于获取各类金融数据，**可直接执行取数**（无需先读文档、无需手写 shell 命令）。
 
-> **当前阶段**：Phase 1 用 mock 数据（脚本会校验并返回已落盘文件的路径）。
-> Phase 2 接入真实 Wind 终端时只需把 `fetch.py` 的 real 分支补全（见文末 WindPy API 参考）。
+## 如何取数（推荐：直接调用 skill 工具执行）
 
-## 如何取数（直接运行这个）
+直接用 `skill` 工具执行本技能，传 `action`（+ 多数 action 需要 `codes`），**一步拿到数据文件路径**：
 
-用 shell 运行本技能目录下的 `fetch.py`，传 `--action` 和 `--codes`：
-
-```bash
-# 行情数据（日频 OHLCV + 估值）
-python3 ${SKILL_DIR}/fetch.py --action market_data --codes 600519.SH 000858.SZ 002304.SZ
-
-# 一致预期（分析师盈利预测汇总、评级、EPS 修正趋势）
-python3 ${SKILL_DIR}/fetch.py --action consensus --codes 002304.SZ
-
-# 研报摘要（按股票代码过滤）
-python3 ${SKILL_DIR}/fetch.py --action research_reports --codes 600519.SH
+```
+skill(name="wind", action="market_data", codes=["600519.SH","000858.SZ"])
+skill(name="wind", action="valuation",   codes=["600519.SH"])
+skill(name="wind", action="realtime")          # 单文件，无需 codes
 ```
 
-脚本输出每个文件的相对路径（相对 `data/`，即 shell 的工作目录）+ 大小提示，例如
-`OK 600519.SH market data ready: wind/market/600519_SH_daily.csv (121 lines / 9846 bytes)`。
-**脚本不返回数据内容**，随后用 shell（grep/head/cat）按需读取这些文件。
+返回每个文件的相对路径（相对 `data/`，即 shell 的工作目录）+ 大小提示，例如
+`OK 600519.SH daily market data ready: wind/market/600519_SH_daily.csv (121 lines / 9846 bytes)`。
+**不返回数据内容**，随后用 `shell`（grep/head/cat）按需读取这些文件。
 
-**三种 action 对应的落盘位置**：
-- `market_data` → `wind/market/{code}_daily.csv`
-- `consensus` → `wind/consensus/{code}.json`
-- `research_reports` → `wind/reports/{code}_{机构}_{日期}.txt`
+为什么走 skill 直接执行而不是自己拼 shell 命令：少一轮调用、参数结构化传入、不会因命令
+拼接/转义出错。底层是本技能目录下的 `fetch.py`。
+
+### Action 速查表（11 个）
+
+| action | 数据内容 | 需要 codes | 落盘位置 | 背后 API |
+|--------|---------|:---:|---------|---------|
+| `market_data` | 日频行情 OHLCV + 估值 | ✓ | `wind/market/{code}_daily.csv` | w.wsd |
+| `intraday` | 当日 5 分钟 K 线 | ✓ | `wind/intraday/{code}_5min.csv` | w.wsi |
+| `realtime` | 实时盘口快照（全部票） | — | `wind/realtime/snapshot.json` | w.wsq |
+| `index` | 指数日行情（中证白酒/上证等） | ✓ | `wind/index/{code}_daily.csv` | w.wsd |
+| `moneyflow` | 主力/北向资金净流入 | ✓ | `wind/moneyflow/{code}.json` | w.wsd (mfd_) |
+| `fundamentals` | 基本面快照（ROE/毛利/负债…） | — | `wind/fundamentals.json` | w.wss |
+| `financials` | 分季度营收/净利/毛利率趋势 | ✓ | `wind/financials/{code}_quarterly.csv` | w.wsd/wss |
+| `dividends` | 历年分红送配 | ✓ | `wind/dividends/{code}.json` | w.wsd |
+| `valuation` | PE/PB 现值 + 近 5 年分位 | ✓ | `wind/valuation/{code}.json` | w.wss |
+| `research_reports` | 卖方研报摘要 | 可选(过滤) | `wind/reports/{code}_{机构}_{日期}.txt` | 专题库 |
+| `consensus` | 一致预期（评级/目标价/EPS 修正） | ✓ | `wind/consensus/{code}.json` | w.wss (west_) |
+
+常用代码：`600519.SH 贵州茅台`、`000858.SZ 五粮液`、`002304.SZ 洋河股份`；
+指数 `399997.SZ 中证白酒`、`000001.SH 上证指数`。
+
+> **当前阶段**：Phase 1 用 mock 数据（脚本校验并返回已落盘文件路径）。
+> Phase 2 接入真实 Wind 终端时只需补全 `fetch.py` 的 real 分支（见文末 WindPy API 参考）。
 
 ---
 
@@ -146,7 +159,76 @@ eps_revision_30d, eps_revision_90d`。
 `eps_revision_*` 反映分析师近 30/90 天上调或下修盈利预测的趋势——是判断
 预期变化方向的关键信号。
 
-## 5. 研报摘要
+## 5. 实时盘口 — `w.wsq`
+
+> 落盘文件：`data/wind/realtime/snapshot.json`（单文件，含全部标的）
+
+```python
+w.wsq('600519.SH,000858.SZ,002304.SZ',
+      'rt_last,rt_pre_close,rt_chg,rt_pct_chg,rt_open,rt_high,rt_low,'
+      'rt_vol,rt_amt,rt_bid1,rt_ask1')   # 订阅式，回调或 w.wsq(...) 取一次
+```
+
+字段：`rt_last` 最新价、`rt_pct_chg` 涨跌幅、`rt_vol_手` 成交量、`rt_amt_万元`
+成交额、`rt_bid1/rt_ask1` 买一卖一。JSON 顶层有 `snapshot_time`。
+
+## 6. 指数行情 — `w.wsd`（指数代码）
+
+> 落盘文件：`data/wind/index/{code}_daily.csv`
+
+```python
+w.wsd('399997.SZ', 'open,high,low,close,pct_chg,amt', '2026-05-01', '2026-05-30', usedf=True)
+```
+
+常用指数：`399997.SZ 中证白酒`、`000001.SH 上证指数`。字段同日频行情。
+
+## 7. 资金流向 — `w.wsd`（mfd_ 系列）
+
+> 落盘文件：`data/wind/moneyflow/{code}.json`
+
+```python
+w.wsd('600519.SH', 'mfd_inflow_m,mfd_netbuyamt,...', '2026-05-19', '2026-05-30', usedf=True)
+```
+
+JSON 每日含：`main_net_inflow` 主力净流入、`north_net_inflow` 北向资金净流入、
+`large_order_net` 大单净额（单位万元）。正值流入、负值流出，看资金态度。
+
+## 8. 分季财务 — `w.wsd` / `w.wss`（报告期序列）
+
+> 落盘文件：`data/wind/financials/{code}_quarterly.csv`
+
+```python
+w.wsd('600519.SH', 'wgsd_sales_oper,wgsd_net_inc,grossprofitmargin',
+      '2024-03-31', '2025-12-31', 'Period=Q', usedf=True)
+```
+
+CSV 列：`quarter, revenue_亿, net_profit_亿, gross_margin, yoy_revenue_%`，
+近 8 个季度。看营收/利润的同比趋势与毛利率稳定性。
+
+## 9. 分红送配 — `w.wsd`（分红字段）
+
+> 落盘文件：`data/wind/dividends/{code}.json`
+
+```python
+w.wsd('600519.SH', 'div_cashbeforetax,div_payoutratio,div_exdate,dividendyield2',
+      '2022-01-01', '2025-12-31', 'Period=Y', usedf=True)
+```
+
+JSON `history` 每年含：`scheme` 分红方案、`dps` 每股股利、`payout_ratio` 分红率、
+`ex_date` 除权日、`div_yield` 股息率。看分红慷慨度与连续性。
+
+## 10. 估值分位 — `w.wss`
+
+> 落盘文件：`data/wind/valuation/{code}.json`
+
+```python
+w.wss('600519.SH', 'pe_ttm,pb_lf,ps_ttm,dividendyield2,val_pe_pct_5y,val_pb_pct_5y')
+```
+
+字段：`pe_ttm/pb` 现值、`pe_pctl_5y/pb_pctl_5y` 近 5 年历史分位（%，越低越便宜）、
+`pe_5y_low/high` 区间、`ps_ttm` 市销率、`dv_ratio` 股息率。判断当前贵不贵。
+
+## 11. 研报摘要
 
 > 落盘文件：`data/wind/reports/{code}_{机构}_{日期}.txt`
 
@@ -170,6 +252,6 @@ eps_revision_30d, eps_revision_90d`。
 ## 本项目的取数惯例（白酒 demo）
 
 三只标的：`600519.SH 贵州茅台`、`000858.SZ 五粮液`、`002304.SZ 洋河股份`。
-完整晨会所需四类数据：日频行情(wsd) + 基本面(wss) + 研报(TXT) + 一致预期(wss west_)。
-取数用本技能的 `fetch.py`（见顶部「如何取数」），随后用 `shell` 按需 grep/head 读取对应文件——
+按需取数：行情/分钟/资金看交易，基本面/财务/估值/分红看公司质地，研报/一致预期看市场预期。
+取数统一用本技能（见顶部「如何取数」+ Action 速查表），随后用 `shell` 按需 grep/head 读取——
 符合本项目「文件驱动」原则：数据落盘，模型按需读取片段。

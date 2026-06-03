@@ -85,8 +85,7 @@ def derive_signal(hist: pd.DataFrame, pred_closes: list) -> dict:
 
 def main() -> None:
     cfg = json.load(sys.stdin)
-    market_dir = cfg["market_dir"]
-    codes = cfg["codes"]
+    inputs = cfg["inputs"]          # [{code, path(absolute)}]
     pred_len = cfg.get("pred_len", 5)
     runs = cfg.get("runs", 3)
     lookback_max = cfg.get("lookback_max", 512)
@@ -108,9 +107,9 @@ def main() -> None:
 
     signals: dict = {}
     errors: dict = {}
-    for code in codes:
-        safe = code.replace(".", "_")
-        path = os.path.join(market_dir, f"{safe}_daily.csv")
+    for item in inputs:
+        code = item["code"]
+        path = item["path"]
         if not os.path.exists(path):
             errors[code] = "market csv not found"
             continue

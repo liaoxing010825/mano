@@ -283,6 +283,18 @@ def setup() -> None:
                 f.write(content)
             print(f"✅ {path}")
 
+    # Extended Wind data (intraday/realtime/index/moneyflow/financials/dividends/valuation)
+    try:
+        from setup_extra import setup_extra
+    except ImportError:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "setup_extra", os.path.join(os.path.dirname(os.path.abspath(__file__)), "setup_extra.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        setup_extra = mod.setup_extra
+    setup_extra()
+
     print("\n✅ Mock 数据初始化完成。运行 `python agent.py` 开始测试。")
 
 
