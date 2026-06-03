@@ -1,8 +1,8 @@
 """Web server for the multi-turn agent — zero external deps (stdlib only).
 
 Serves a chat UI and streams the agent's work over Server-Sent Events (SSE).
-Conversation state lives in memory, one Conversation per session_id, so the user
-can ask follow-up questions that reference earlier results.
+Sessions are PERSISTED to disk (data/sessions/{id}.json) so they survive restarts
+and can be reloaded by id in the UI.
 
 Run:
     python3 server.py                 # http://127.0.0.1:8800
@@ -10,40 +10,59 @@ Run:
     PORT=9000 python3 server.py
 
 Routes:
-    GET  /              -> web/index.html
-    POST /api/chat      -> SSE stream of agent events for one user turn
-                           body: {"session_id": str|null, "message": str}
+    GET  /                  -> web/index.html
+    GET  /api/sessions      -> [{session_id, title, updated_at, turn_count}, ...]
+    GET  /api/session?id=   -> full session (turns for rendering)
+    POST /api/chat          -> SSE stream of agent events for one user turn
+                               body: {"session_id": str|null, "message": str}
 """
 import json
 import os
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
 
+import store
 from agent import Conversation
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
 PORT = int(os.environ.get("PORT", "8800"))
 
-# session_id -> {"convo": Conversation, "lock": Lock}
+# session_id -> {"convo": Conversation, "record": dict, "lock": Lock}
+# `record` is the persisted session dict (store schema); convo is rehydrated from it.
 _SESSIONS: dict[str, dict] = {}
 _SESSIONS_LOCK = threading.Lock()
 
 
 def _get_session(session_id: str | None) -> tuple[str, dict]:
-    """Return (session_id, session). Creates a new session if id is missing/unknown."""
+    """Return (session_id, in-memory session). Rehydrates from disk if needed,
+    or creates a brand-new one."""
     with _SESSIONS_LOCK:
+        # Already live in memory.
         if session_id and session_id in _SESSIONS:
             return session_id, _SESSIONS[session_id]
+
+        # On disk but not loaded yet -> rehydrate.
+        if session_id:
+            record = store.load_session(session_id)
+            if record:
+                convo = Conversation(messages=record.get("messages"),
+                                     peak_tokens=record.get("peak_tokens"))
+                sess = {"convo": convo, "record": record, "lock": threading.Lock()}
+                _SESSIONS[session_id] = sess
+                return session_id, sess
+
+        # New session.
         new_id = uuid.uuid4().hex[:12]
-        session = {"convo": Conversation(), "lock": threading.Lock()}
-        _SESSIONS[new_id] = session
-        return new_id, session
+        record = store.new_session(new_id)
+        sess = {"convo": Conversation(), "record": record, "lock": threading.Lock()}
+        _SESSIONS[new_id] = sess
+        return new_id, sess
 
 
 class Handler(BaseHTTPRequestHandler):
-    # Quieter logging.
     def log_message(self, fmt, *args):
         pass
 
@@ -55,24 +74,41 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
         self.end_headers()
 
+    def _send_json(self, obj, status: int = 200):
+        self._send_headers(status, "application/json; charset=utf-8")
+        self.wfile.write(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            path = os.path.join(WEB_DIR, "index.html")
-            try:
-                with open(path, "rb") as f:
-                    body = f.read()
-            except FileNotFoundError:
-                self._send_headers(404, "text/plain; charset=utf-8")
-                self.wfile.write(b"web/index.html not found")
-                return
-            self._send_headers(200, "text/html; charset=utf-8")
-            self.wfile.write(body)
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            self._serve_file()
+        elif parsed.path == "/api/sessions":
+            self._send_json(store.list_sessions())
+        elif parsed.path == "/api/session":
+            sid = (parse_qs(parsed.query).get("id") or [""])[0]
+            record = store.load_session(sid)
+            if record is None:
+                self._send_json({"error": "session not found"}, status=404)
+            else:
+                self._send_json(record)
         else:
             self._send_headers(404, "text/plain; charset=utf-8")
             self.wfile.write(b"not found")
 
+    def _serve_file(self):
+        path = os.path.join(WEB_DIR, "index.html")
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except FileNotFoundError:
+            self._send_headers(404, "text/plain; charset=utf-8")
+            self.wfile.write(b"web/index.html not found")
+            return
+        self._send_headers(200, "text/html; charset=utf-8")
+        self.wfile.write(body)
+
     def do_POST(self):
-        if self.path != "/api/chat":
+        if urlparse(self.path).path != "/api/chat":
             self._send_headers(404, "text/plain; charset=utf-8")
             self.wfile.write(b"not found")
             return
@@ -93,9 +129,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"empty message")
             return
 
-        # SSE stream. Close the connection when done: with no Content-Length the
-        # browser's fetch reader only sees `done` on connection close, so a
-        # keep-alive connection would leave the client hanging.
+        # SSE stream. Close the connection when done so the browser's fetch reader
+        # sees the stream end (no Content-Length otherwise).
         self.close_connection = True
         self._send_headers(200, "text/event-stream; charset=utf-8", {
             "Cache-Control": "no-cache",
@@ -104,17 +139,39 @@ class Handler(BaseHTTPRequestHandler):
         })
         self._sse(json.dumps({"type": "session", "session_id": session_id}))
 
-        # Serialize turns within a session (the model needs ordered history).
+        # Serialize turns within a session (ordered history matters).
+        convo = session["convo"]
+        record = session["record"]
+        turn_events: list = []   # tool_call/tool_result/compaction, for re-render
+        final_text = ""
+        stats = {}
         with session["lock"]:
             try:
-                for event in session["convo"].send(message):
+                for event in convo.send(message):
+                    if event["type"] == "final":
+                        final_text = event.get("text", "")
+                        stats = {"turns": event.get("turns"),
+                                 "tool_calls": event.get("tool_calls"),
+                                 "peak_tokens": event.get("peak_tokens")}
+                    elif event["type"] == "error":
+                        final_text = f"[error] {event.get('text', '')}"
+                    else:
+                        turn_events.append(event)
                     self._sse(json.dumps(event, ensure_ascii=False))
             except Exception as e:  # noqa: BLE001
                 self._sse(json.dumps({"type": "error", "text": str(e)}))
+            else:
+                # Persist the completed turn.
+                try:
+                    store.append_turn(record, user=message, events=turn_events,
+                                      final=final_text, stats=stats,
+                                      messages=convo.messages,
+                                      peak_tokens=convo.peak_tokens)
+                except Exception:  # noqa: BLE001 - never let persistence break the response
+                    pass
         self._sse("[DONE]")
 
     def _sse(self, data: str):
-        """Write one SSE event; ignore client-disconnect errors."""
         try:
             self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
             self.wfile.flush()
@@ -124,7 +181,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Agent web UI on http://127.0.0.1:{PORT}  (QUANT_MODE={os.environ.get('QUANT_MODE', 'mock')})")
+    print(f"Agent web UI on http://127.0.0.1:{PORT}  "
+          f"(QUANT_MODE={os.environ.get('QUANT_MODE', 'mock')}, "
+          f"sessions -> {store.SESSIONS_DIR})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

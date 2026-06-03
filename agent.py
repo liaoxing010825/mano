@@ -157,10 +157,18 @@ class Conversation:
     has full context.
     """
 
-    def __init__(self):
-        system_prompt = build_system_prompt(get_roster(), get_skill_roster())
-        self.messages: list = [{"role": "system", "content": system_prompt}]
-        self.peak_tokens = estimate_tokens(self.messages)
+    def __init__(self, messages: list | None = None, peak_tokens: int | None = None):
+        """Fresh conversation, or rehydrated from a saved session.
+
+        Pass `messages` (a previously saved history) to resume an existing
+        conversation; otherwise a new history is seeded with the system prompt.
+        """
+        if messages:
+            self.messages = messages
+        else:
+            system_prompt = build_system_prompt(get_roster(), get_skill_roster())
+            self.messages = [{"role": "system", "content": system_prompt}]
+        self.peak_tokens = peak_tokens if peak_tokens else estimate_tokens(self.messages)
 
     def send(self, user_input: str):
         """Run one user turn. Generator yielding event dicts:

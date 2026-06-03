@@ -1,0 +1,120 @@
+"""Session persistence — one JSON file per session under data/sessions/.
+
+Each session file holds everything needed to (a) resume the conversation and
+(b) re-render it in the web UI:
+
+    {
+      "session_id": str,
+      "created_at": iso8601,
+      "updated_at": iso8601,
+      "title":      str,              # first user message, truncated
+      "peak_tokens": int,
+      "messages":   [...],            # full model history, for resume
+      "turns": [                      # for rendering the chat
+        {"user": str,
+         "events": [ {type: tool_call|tool_result|compaction}, ... ],
+         "final": str,
+         "stats": {turns, tool_calls, peak_tokens}}
+      ]
+    }
+
+Writes are atomic (tmp file + rename) so a crash mid-write can't corrupt a file.
+"""
+import datetime
+import json
+import os
+import threading
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SESSIONS_DIR = os.path.join(BASE_DIR, "data", "sessions")
+
+# Guards the directory listing / per-file writes at the process level.
+_IO_LOCK = threading.Lock()
+
+
+def _now() -> str:
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def _ensure_dir() -> None:
+    os.makedirs(SESSIONS_DIR, exist_ok=True)
+
+
+def session_path(session_id: str) -> str:
+    return os.path.join(SESSIONS_DIR, f"{session_id}.json")
+
+
+def load_session(session_id: str) -> dict | None:
+    """Return the full session dict, or None if it doesn't exist / is unreadable."""
+    path = session_path(session_id)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def new_session(session_id: str) -> dict:
+    """Build an empty session record (not yet written to disk)."""
+    return {
+        "session_id": session_id,
+        "created_at": _now(),
+        "updated_at": _now(),
+        "title": "",
+        "peak_tokens": 0,
+        "messages": [],
+        "turns": [],
+    }
+
+
+def save_session(session: dict) -> None:
+    """Atomically persist a session dict to its file."""
+    _ensure_dir()
+    session["updated_at"] = _now()
+    path = session_path(session["session_id"])
+    tmp = path + ".tmp"
+    with _IO_LOCK:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(session, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+
+
+def append_turn(session: dict, user: str, events: list, final: str, stats: dict,
+                messages: list, peak_tokens: int) -> None:
+    """Append one completed turn and persist. Also refreshes messages/peak/title."""
+    if not session.get("title"):
+        session["title"] = (user[:40] + "…") if len(user) > 40 else user
+    session["turns"].append({
+        "user": user,
+        "events": events,
+        "final": final,
+        "stats": stats,
+    })
+    session["messages"] = messages
+    session["peak_tokens"] = peak_tokens
+    save_session(session)
+
+
+def list_sessions() -> list[dict]:
+    """Return session summaries (no messages/turns bodies), newest first."""
+    _ensure_dir()
+    out = []
+    with _IO_LOCK:
+        names = [n for n in os.listdir(SESSIONS_DIR) if n.endswith(".json")]
+    for name in names:
+        try:
+            with open(os.path.join(SESSIONS_DIR, name), "r", encoding="utf-8") as f:
+                s = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            continue
+        out.append({
+            "session_id": s.get("session_id", name[:-5]),
+            "title": s.get("title") or "(未命名会话)",
+            "created_at": s.get("created_at", ""),
+            "updated_at": s.get("updated_at", ""),
+            "turn_count": len(s.get("turns", [])),
+        })
+    out.sort(key=lambda x: x["updated_at"], reverse=True)
+    return out
