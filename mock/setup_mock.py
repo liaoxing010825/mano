@@ -238,12 +238,110 @@ INITIAL_MEMORY = {
 }
 
 
+# ---- Extended universe (so every non-index security is queryable) ----
+# Pull the full stock table from setup_extra (single source of truth) and
+# synthesize market / consensus / fundamentals for any stock not hand-curated
+# above. Deterministic (seeded), so reruns are stable.
+
+def _load_extra_stocks() -> dict:
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "setup_extra.py")
+    spec = importlib.util.spec_from_file_location("setup_extra", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.STOCKS
+
+
+def _seeded_rand(seed: int):
+    state = seed
+
+    def rand():
+        nonlocal state
+        state = (state * 1103515245 + 12345) & 0x7FFFFFFF
+        return state / 0x7FFFFFFF
+    return rand
+
+
+def _synth_recent(px: float, trend: str, seed: int) -> list:
+    """10 curated-style recent daily bars ending 2026-05-29, around `px`."""
+    rand = _seeded_rand(seed)
+    drift = {"strong": 0.004, "steady": 0.0, "weak": -0.004}[trend]
+    dates = ["2026-05-18", "2026-05-19", "2026-05-20", "2026-05-21", "2026-05-22",
+             "2026-05-25", "2026-05-26", "2026-05-27", "2026-05-28", "2026-05-29"]
+    rows, close = [], px * (1 - drift * 9)
+    anchor_pe = 15 + rand() * 30
+    anchor_pb = 2 + rand() * 8
+    base_vol = int(20000 + rand() * 180000)
+    for i, d in enumerate(dates):
+        prev = close
+        close = round(px * (1 + drift * (i - 4.5)) * (1 + (rand() - 0.5) * 0.02), 2)
+        openp = round(prev * (1 + (rand() - 0.5) * 0.015), 2)
+        high = round(max(openp, close) * (1 + rand() * 0.012), 2)
+        low = round(min(openp, close) * (1 - rand() * 0.012), 2)
+        vol = int(base_vol * (0.6 + rand() * 0.9))
+        amt = int(vol * close * 100)
+        pct = round((close - prev) / prev * 100, 2)
+        rows.append([d, openp, high, low, close,
+                     vol, amt, pct, round(anchor_pe * (0.9 + rand() * 0.2), 2),
+                     round(anchor_pb * (0.9 + rand() * 0.2), 2), round(0.1 + rand() * 0.7, 2)])
+    return rows
+
+
+def _synth_consensus(code: str, name: str, px: float, trend: str, seed: int) -> dict:
+    rand = _seeded_rand(seed + 7)
+    cov = int(5 + rand() * 25)
+    buy = int(cov * (0.6 if trend == "strong" else 0.4 if trend == "steady" else 0.2))
+    add = int(cov * 0.3)
+    neu = max(0, cov - buy - add)
+    tp_mean = round(px * (1.2 if trend == "strong" else 1.1 if trend == "steady" else 1.02), 2)
+    eps = round(px / (18 + rand() * 12), 2)
+    chg = {"strong": "+3.5%", "steady": "+0.8%", "weak": "-5.2%"}[trend]
+    return {
+        "code": code, "name": name, "snapshot_date": "2026-05-29", "coverage": cov,
+        "ratings": {"买入": buy, "增持": add, "中性": neu, "减持": 0, "卖出": 0},
+        "target_price": {"mean": tp_mean, "high": round(tp_mean * 1.15, 2), "low": round(tp_mean * 0.9, 2)},
+        "current_price": px,
+        "eps_forecast": {"2026E": {"mean": eps, "change_30d": chg, "change_90d": chg},
+                         "2027E": {"mean": round(eps * 1.1, 2), "change_30d": chg}},
+        "revenue_forecast": {"2026E": {"mean": round(px * (5 + rand() * 8), 1), "unit": "亿元",
+                                       "yoy": {"strong": "+13.0%", "steady": "+7.0%", "weak": "-4.0%"}[trend]}},
+    }
+
+
+def _synth_fundamentals(name: str, px: float, trend: str, seed: int) -> dict:
+    rand = _seeded_rand(seed + 11)
+    return {"name": name, "industry": "其他",
+            "mkt_cap_亿": round(px * (8 + rand() * 40), 1),
+            "revenue_ttm_亿": round(px * (4 + rand() * 8), 2),
+            "net_profit_ttm_亿": round(px * (1 + rand() * 3), 2),
+            "gross_margin": round(30 + rand() * 50, 2),
+            "net_margin": round(8 + rand() * 30, 2),
+            "roe_ttm": round(5 + rand() * 25, 2),
+            "debt_ratio": round(15 + rand() * 40, 2),
+            "eps_ttm": round(px / (15 + rand() * 15), 2),
+            "div_yield": round(rand() * 4, 2)}
+
+
 def setup() -> None:
     for d in ["wind/market", "wind/reports", "wind/consensus", "processed", "output", "memory"]:
         os.makedirs(os.path.join(DATA_DIR, d), exist_ok=True)
 
+    # Build the full universe: curated 3 + synthetic for the rest (from the
+    # securities master in setup_extra). Curated entries always win.
+    extra_stocks = _load_extra_stocks()
+    full_market = dict(MOCK_MARKET)
+    full_consensus = dict(MOCK_CONSENSUS)
+    full_fundamentals = dict(MOCK_FUNDAMENTALS)
+    for code, meta in extra_stocks.items():
+        if code not in full_market:
+            full_market[code] = _synth_recent(meta["px"], meta["trend"], meta["seed"])
+        if code not in full_consensus:
+            full_consensus[code] = _synth_consensus(code, meta["name"], meta["px"], meta["trend"], meta["seed"])
+        if code not in full_fundamentals:
+            full_fundamentals[code] = _synth_fundamentals(meta["name"], meta["px"], meta["trend"], meta["seed"])
+
     # 行情 CSV
-    for code, rows in MOCK_MARKET.items():
+    for code, rows in full_market.items():
         safe = code.replace(".", "_")
         path = os.path.join(DATA_DIR, "wind", "market", f"{safe}_daily.csv")
         with open(path, "w", newline="", encoding="utf-8") as f:
@@ -262,7 +360,7 @@ def setup() -> None:
         print(f"✅ {path}")
 
     # 一致预期 JSON
-    for code, info in MOCK_CONSENSUS.items():
+    for code, info in full_consensus.items():
         safe = code.replace(".", "_")
         path = os.path.join(DATA_DIR, "wind", "consensus", f"{safe}.json")
         with open(path, "w", encoding="utf-8") as f:
@@ -272,7 +370,7 @@ def setup() -> None:
     # 基本面快照
     path = os.path.join(DATA_DIR, "wind", "fundamentals.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(MOCK_FUNDAMENTALS, f, ensure_ascii=False, indent=2)
+        json.dump(full_fundamentals, f, ensure_ascii=False, indent=2)
     print(f"✅ {path}")
 
     # memory（已存在则不覆盖）

@@ -190,7 +190,13 @@ def _mock_per_code(spec: dict, codes: list) -> list:
         if os.path.exists(path):
             out.append(f"OK {code} {spec['label']} ready: {_rel(path)} ({_file_hint(path)})")
         else:
-            out.append(f"MISS {code} {spec['label']} not found")
+            out.append(
+                f"MISS {code} {spec['label']}: no mock data for this stock. "
+                f"Only a limited set of stocks has mock data in this demo "
+                f"(currently the 白酒 names: 600519.SH/000858.SZ/002304.SZ). "
+                f"Do NOT retry other actions for {code} — they will all MISS. "
+                f"Tell the user this stock has no data available."
+            )
     return out
 
 

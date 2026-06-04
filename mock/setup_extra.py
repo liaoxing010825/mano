@@ -20,9 +20,24 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 WIND_DIR = os.path.join(DATA_DIR, "wind")
 
 STOCKS = {
+    # Curated demo baijiu (hand-tuned narrative: strong / steady / weak).
     "600519.SH": {"name": "贵州茅台", "px": 1587.71, "trend": "strong", "seed": 1001},
     "000858.SZ": {"name": "五粮液", "px": 136.56, "trend": "steady", "seed": 2002},
     "002304.SZ": {"name": "洋河股份", "px": 70.23, "trend": "weak", "seed": 3003},
+    # Extended coverage so every non-index security in the master list is
+    # queryable (synthetic but deterministic; no hand-authored narrative).
+    "000596.SZ": {"name": "古井贡酒", "px": 215.40, "trend": "steady", "seed": 4004},
+    "600809.SH": {"name": "山西汾酒", "px": 198.75, "trend": "strong", "seed": 5005},
+    "000568.SZ": {"name": "泸州老窖", "px": 142.30, "trend": "steady", "seed": 6006},
+    "600573.SH": {"name": "惠泉啤酒", "px": 12.85, "trend": "weak", "seed": 7007},
+    "600600.SH": {"name": "青岛啤酒", "px": 78.20, "trend": "steady", "seed": 8008},
+    "002507.SZ": {"name": "涪陵榨菜", "px": 14.60, "trend": "weak", "seed": 9009},
+    "600872.SH": {"name": "中炬高新", "px": 22.45, "trend": "steady", "seed": 10010},
+    "603288.SH": {"name": "海天味业", "px": 41.30, "trend": "strong", "seed": 11011},
+    "603168.SH": {"name": "莎普爱思", "px": 8.95, "trend": "weak", "seed": 12012},
+    "600267.SH": {"name": "海正药业", "px": 11.20, "trend": "steady", "seed": 13013},
+    "001308.SZ": {"name": "康冠科技", "px": 28.70, "trend": "strong", "seed": 14014},
+    "300779.SZ": {"name": "惠城环保", "px": 19.85, "trend": "weak", "seed": 15015},
 }
 
 
@@ -202,8 +217,29 @@ QUARTERS = ["2024Q1", "2024Q2", "2024Q3", "2024Q4",
             "2025Q1", "2025Q2", "2025Q3", "2025Q4"]
 
 
+def _synth_financials(code: str) -> dict:
+    """Deterministic synthetic quarterly financials for stocks lacking a curated
+    entry. Scale is anchored to the stock's price so figures look plausible."""
+    info = STOCKS[code]
+    rand = _rng(info["seed"] + 41)
+    trend_yoy = {"strong": 12.0, "steady": 6.0, "weak": -6.0}[info["trend"]]
+    base_rev = max(20.0, info["px"] * (0.6 + rand()))   # 亿元, rough anchor
+    margin = 30.0 + rand() * 50.0                         # gross margin band
+    rev, prof, gm, yoy = [], [], [], []
+    for i, _q in enumerate(QUARTERS):
+        seasonal = 1.0 + (0.15 if i % 4 == 3 else (-0.1 if i % 4 == 2 else 0.0))
+        growth = (1.0 + trend_yoy / 100.0) ** (i / 4.0)
+        r = round(base_rev * seasonal * growth * (0.95 + rand() * 0.1), 1)
+        rev.append(r)
+        prof.append(round(r * (0.10 + rand() * 0.30), 1))
+        gm.append(round(margin + (rand() - 0.5) * 2, 1))
+        yoy.append(None if i < 4 else round(trend_yoy + (rand() - 0.5) * 3, 1))
+    return {"revenue_亿": rev, "net_profit_亿": prof, "gross_margin": gm, "yoy_rev": yoy}
+
+
 def _gen_financials():
-    for code, fin in FINANCIALS.items():
+    for code in STOCKS:
+        fin = FINANCIALS.get(code) or _synth_financials(code)
         safe = code.replace(".", "_")
         path = os.path.join(WIND_DIR, "financials", f"{safe}_quarterly.csv")
         with open(path, "w", newline="", encoding="utf-8") as f:
@@ -237,8 +273,24 @@ DIVIDENDS = {
 }
 
 
+def _synth_dividends(code: str) -> list:
+    """Three years of synthetic dividend history for non-curated stocks."""
+    info = STOCKS[code]
+    rand = _rng(info["seed"] + 67)
+    payout = 30.0 + rand() * 40.0
+    base_dps = round(info["px"] * (0.01 + rand() * 0.02), 3)
+    hist = []
+    for yr, ex in (("2022", "2023-06-30"), ("2023", "2024-06-28"), ("2024", "2025-06-27")):
+        dps = round(base_dps * (1.0 + rand() * 0.15), 3)
+        hist.append({"year": yr, "scheme": f"10派{dps*10:.2f}元", "dps": dps,
+                     "payout_ratio": round(payout, 1), "ex_date": ex,
+                     "div_yield": round(dps / info["px"] * 100, 1)})
+    return hist
+
+
 def _gen_dividends():
-    for code, hist in DIVIDENDS.items():
+    for code in STOCKS:
+        hist = DIVIDENDS.get(code) or _synth_dividends(code)
         safe = code.replace(".", "_")
         path = os.path.join(WIND_DIR, "dividends", f"{safe}.json")
         with open(path, "w", encoding="utf-8") as f:
@@ -259,8 +311,23 @@ VALUATION = {
 }
 
 
+def _synth_valuation(code: str) -> dict:
+    """Synthetic PE/PB valuation snapshot for non-curated stocks."""
+    info = STOCKS[code]
+    rand = _rng(info["seed"] + 83)
+    pe = round(12.0 + rand() * 40.0, 1)
+    pb = round(1.2 + rand() * 8.0, 1)
+    return {"pe_ttm": pe, "pe_pctl_5y": round(rand() * 100, 1),
+            "pb": pb, "pb_pctl_5y": round(rand() * 100, 1),
+            "pe_5y_low": round(pe * (0.5 + rand() * 0.2), 1),
+            "pe_5y_high": round(pe * (1.5 + rand()), 1),
+            "ps_ttm": round(1.0 + rand() * 10, 1),
+            "dv_ratio": round(rand() * 4, 1)}
+
+
 def _gen_valuation():
-    for code, val in VALUATION.items():
+    for code in STOCKS:
+        val = VALUATION.get(code) or _synth_valuation(code)
         safe = code.replace(".", "_")
         out = {"code": code, "name": STOCKS[code]["name"],
                "snapshot_date": "2026-05-29", **val,

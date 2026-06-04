@@ -53,6 +53,50 @@ def _resolve(path: str) -> str:
     return path if os.path.isabs(path) else os.path.join(DATA_DIR, path)
 
 
+def _name_for(code: str) -> str:
+    """Look up the stock's display name from the securities master, else code."""
+    try:
+        import csv as _csv
+        sec = os.path.join(DATA_DIR, "wind", "securities.csv")
+        with open(sec, encoding="utf-8") as f:
+            for row in _csv.DictReader(f):
+                if row.get("code") == code:
+                    return row.get("name") or code
+    except OSError:
+        pass
+    return code
+
+
+def _synth_signal(code: str, path: str) -> dict:
+    """Deterministic mock signal for non-curated stocks, derived from the recent
+    close trend in the fetched market file so it's consistent with the data."""
+    name = _name_for(code)
+    closes = []
+    try:
+        import csv as _csv
+        with open(_resolve(path), encoding="utf-8") as f:
+            for row in _csv.DictReader(f):
+                try:
+                    closes.append(float(row["close"]))
+                except (KeyError, ValueError):
+                    pass
+    except OSError:
+        pass
+    if len(closes) >= 2:
+        chg = (closes[-1] - closes[0]) / closes[0]
+    else:
+        chg = 0.0
+    if chg > 0.02:
+        sig, conf = "bullish", round(min(0.5 + chg * 4, 0.9), 2)
+    elif chg < -0.02:
+        sig, conf = "bearish", round(min(0.5 + abs(chg) * 4, 0.9), 2)
+    else:
+        sig, conf = "neutral", 0.45
+    mom = round(chg * 2, 2)
+    return {"name": name, "signal": sig, "confidence": conf,
+            "factors": f"momentum {mom:+.2f}, value +0.05, quality +0.00, sentiment {mom/2:+.2f}"}
+
+
 def _run_mock(inputs: list) -> str:
     lines = []
     for item in inputs:
@@ -66,14 +110,11 @@ def _run_mock(inputs: list) -> str:
         if not os.path.exists(_resolve(path)):
             lines.append(f"{code}: file not found at {path} (fetch market data first)")
             continue
-        s = _MOCK_SIGNALS.get(code)
-        if s:
-            lines.append(
-                f"{code} {s['name']}: signal={s['signal']} confidence={s['confidence']} "
-                f"factors=({s['factors']})"
-            )
-        else:
-            lines.append(f"{code}: no mock signal available")
+        s = _MOCK_SIGNALS.get(code) or _synth_signal(code, path)
+        lines.append(
+            f"{code} {s['name']}: signal={s['signal']} confidence={s['confidence']} "
+            f"factors=({s['factors']})"
+        )
     return "\n".join(lines) if lines else "no inputs provided"
 
 

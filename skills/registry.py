@@ -156,9 +156,15 @@ def run_executable(name: str, action: str, pairs: list | None = None,
         cmd += ["--pairs", json.dumps(pairs, ensure_ascii=False)]
     if query:
         cmd += ["--query", query]
+    # Force the child to emit UTF-8 stdout (its prints contain Chinese). Without
+    # this, a Windows GBK console locale makes the child's print() fail or the
+    # parent's pipe decode crash — both leave the model with empty/garbled output.
+    child_env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     try:
         proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=_EXEC_TIMEOUT,
+            cmd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=_EXEC_TIMEOUT,
+            env=child_env,
         )
     except subprocess.TimeoutExpired:
         return f"Error: skill '{name}' executable timed out ({_EXEC_TIMEOUT}s)"
