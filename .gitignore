@@ -24,6 +24,9 @@ _local_models/
 .vscode/
 *.swp
 
+# Logs
+*.log
+
 # Env files
 .env
 .env.local

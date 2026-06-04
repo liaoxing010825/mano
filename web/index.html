@@ -169,7 +169,14 @@ function renderFinal(el,steps,typing,text,stats){
   if(typing&&typing.isConnected)typing.remove();
   const b=document.createElement('div');b.className='bubble';b.innerHTML=renderMarkdown(text||'(无输出)');el.appendChild(b);
   if(stats&&stats.turns!==undefined){const st=document.createElement('div');st.className='stats';
-    st.textContent=`轮次 ${stats.turns} · 工具调用 ${stats.tool_calls} · 上下文峰值 ${stats.peak_tokens} tokens`;el.appendChild(st);}
+    let line=`轮次 ${stats.turns} · 工具调用 ${stats.tool_calls} · 上下文峰值 ${stats.peak_tokens} tokens`;
+    const t=stats.timings;
+    if(t){const parts=[];
+      if(t.prefill_tps)parts.push(`prefill ${t.prefill_tps} tok/s`);
+      if(t.decode_tps)parts.push(`decode ${t.decode_tps} tok/s`);
+      if(t.ttft_ms)parts.push(`TTFT ${t.ttft_ms}ms`);
+      if(parts.length)line+=' · '+parts.join(' · ');}
+    st.textContent=line;el.appendChild(st);}
   if(steps&&steps.children.length===0)steps.remove();
 }
 function scrollDown(){const c=document.getElementById('chat');c.scrollTop=c.scrollHeight;}
@@ -243,7 +250,7 @@ async function send(){
         if(line==='[DONE]'){done=true;break;}
         let ev;try{ev=JSON.parse(line);}catch(e){continue;}
         if(ev.type==='session'){sessionId=ev.session_id;setUrlSid(sessionId);}
-        else if(ev.type==='final'){finalText=ev.text;finalStats={turns:ev.turns,tool_calls:ev.tool_calls,peak_tokens:ev.peak_tokens};renderFinal(el,steps,typing,finalText,finalStats);}
+        else if(ev.type==='final'){finalText=ev.text;finalStats={turns:ev.turns,tool_calls:ev.tool_calls,peak_tokens:ev.peak_tokens,timings:ev.timings};renderFinal(el,steps,typing,finalText,finalStats);}
         else if(ev.type==='error'){renderFinal(el,steps,typing,'[错误] '+ev.text,null);el.classList.add('err');}
         else renderStepEvent(steps,ev,ctx);
       }

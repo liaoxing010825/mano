@@ -36,6 +36,30 @@ SHELL_CAT_GUARD_BYTES = MAX_OUTPUT_CHARS
 SHELL_TIMEOUT = 30             # shell command timeout (seconds)
 MAX_REPEAT_CALLS = 3            # max identical consecutive tool calls
 
+# The shell tool runs the model's commands through bash on every platform. The
+# model emits POSIX/bash commands far more reliably than PowerShell (measured on
+# the on-device 35B: bash was idiomatic and complete; PowerShell silently dropped
+# half of compound tasks), and routing everything through one shell keeps macOS
+# and Windows behaviour identical. On Windows we use Git's bash.exe; on
+# macOS/Linux the system shell.
+#
+# Alternative (not chosen): a PowerShell-native shell tool — viable if a future
+# model is clearly stronger at PowerShell. See run-on-stick.md "Shell dialect".
+def _default_shell():
+    import shutil
+    if os.name == "nt":
+        for cand in (
+            shutil.which("bash"),
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+        ):
+            if cand and os.path.exists(cand):
+                return cand
+        return None  # fall back to cmd.exe if no bash found (degraded)
+    return "/bin/bash"
+
+SHELL_EXECUTABLE = os.environ.get("AGENT_SHELL", "") or _default_shell()
+
 # ========== paths ==========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")

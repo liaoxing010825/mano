@@ -169,6 +169,7 @@ class Conversation:
             system_prompt = build_system_prompt(get_roster(), get_skill_roster())
             self.messages = [{"role": "system", "content": system_prompt}]
         self.peak_tokens = peak_tokens if peak_tokens else estimate_tokens(self.messages)
+        self.last_timings: dict | None = None   # last backend speed reading
 
     def send(self, user_input: str):
         """Run one user turn. Generator yielding event dicts:
@@ -194,7 +195,8 @@ class Conversation:
                 text = "[system] Max turn limit reached, stopping."
                 self.messages.append({"role": "assistant", "content": text})
                 yield {"type": "final", "text": text, "turns": turn_count,
-                       "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens}
+                       "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
+                       "timings": self.last_timings}
                 return
 
             if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
@@ -218,6 +220,18 @@ class Conversation:
                 current_tokens = response.usage.prompt_tokens
                 self.peak_tokens = max(self.peak_tokens, current_tokens)
 
+            # Capture per-call speed if the backend reports it (on-device stick
+            # adds a non-standard `timings` field: prefill_tps / decode_tps /
+            # ttft_ms). Keep the latest non-empty reading for display.
+            t = getattr(response, "timings", None)
+            if t is None and isinstance(getattr(response, "model_extra", None), dict):
+                t = response.model_extra.get("timings")
+            if t:
+                try:
+                    self.last_timings = dict(t)
+                except (TypeError, ValueError):
+                    self.last_timings = None
+
             assistant_msg = response.choices[0].message
 
             # No tool call -> final answer for this turn.
@@ -225,7 +239,8 @@ class Conversation:
                 final = assistant_msg.content or ""
                 self.messages.append({"role": "assistant", "content": final})
                 yield {"type": "final", "text": final, "turns": turn_count,
-                       "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens}
+                       "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
+                       "timings": self.last_timings}
                 return
 
             self.messages.append(_serialize_assistant(assistant_msg))

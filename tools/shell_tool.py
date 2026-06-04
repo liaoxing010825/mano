@@ -12,7 +12,10 @@ import os
 import shlex
 import subprocess
 
-from config import DATA_DIR, MAX_OUTPUT_CHARS, SHELL_CAT_GUARD_BYTES, SHELL_TIMEOUT
+from config import (
+    DATA_DIR, MAX_OUTPUT_CHARS, SHELL_CAT_GUARD_BYTES, SHELL_EXECUTABLE,
+    SHELL_TIMEOUT,
+)
 from tools.registry import register_tool
 
 BLOCKED_COMMANDS = [
@@ -104,20 +107,30 @@ def tool_shell(args: dict) -> str:
         return guidance
 
     try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=SHELL_TIMEOUT,
-            cwd=DATA_DIR,
-        )
+        # Route through bash on every platform (the model emits bash reliably;
+        # see config.SHELL_EXECUTABLE). We invoke bash explicitly as
+        # [bash, -c, command] (shell=False) so a bash path containing spaces
+        # (e.g. C:\Program Files\Git\...) is handled correctly. Falls back to the
+        # OS default shell only if no bash was found.
+        if SHELL_EXECUTABLE:
+            argv = [SHELL_EXECUTABLE, "-c", command]
+            result = subprocess.run(
+                argv, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
+                timeout=SHELL_TIMEOUT, cwd=DATA_DIR,
+            )
+        else:
+            result = subprocess.run(
+                command, shell=True, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
+                timeout=SHELL_TIMEOUT, cwd=DATA_DIR,
+            )
     except subprocess.TimeoutExpired:
         return f"Error: command timed out ({SHELL_TIMEOUT}s)"
     except Exception as e:  # noqa: BLE001 - never let an exception break the loop
         return f"Error: {e}"
 
-    output = result.stdout
+    output = result.stdout or ""
     if result.stderr:
         output += f"\n[stderr]: {result.stderr}"
     if not output.strip():

@@ -152,7 +152,8 @@ class Handler(BaseHTTPRequestHandler):
                         final_text = event.get("text", "")
                         stats = {"turns": event.get("turns"),
                                  "tool_calls": event.get("tool_calls"),
-                                 "peak_tokens": event.get("peak_tokens")}
+                                 "peak_tokens": event.get("peak_tokens"),
+                                 "timings": event.get("timings")}
                     elif event["type"] == "error":
                         final_text = f"[error] {event.get('text', '')}"
                     else:
