@@ -108,6 +108,7 @@ def _run_kronos(inputs: list, pred_len: int) -> str:
     }
     env = dict(os.environ)
     env["HF_HUB_OFFLINE"] = "1"          # weights are local; never hit the network
+    env["OBJC_DISABLE_INITIALIZE_FORK_SAFETY"] = "YES"  # macOS fork-safety (see config.py)
     env.pop("https_proxy", None)
     env.pop("http_proxy", None)
     try:

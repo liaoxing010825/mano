@@ -5,6 +5,15 @@ on-device daemon in Phase 2 means changing BASE_URL only.
 """
 import os
 
+# macOS fork-safety: the threaded web server (ThreadingHTTPServer) spawns the
+# Kronos subprocess via fork+exec. On macOS, forking a multithreaded process that
+# has touched the Objective-C runtime (CoreFoundation/Accelerate via numpy/torch)
+# makes the ObjC runtime abort the child "on child side of fork pre-exec"
+# (SIGKILL -> a "Python quit unexpectedly" dialog). This flag disables that abort.
+# Must be set before any thread/fork is created, so we set it at import time —
+# config.py is imported first by every entrypoint. Don't overwrite an explicit one.
+os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+
 # ========== model / API ==========
 # The gateway uses an OpenAI-compatible interface with unified auth; the key is
 # read from ANTHROPIC_API_KEY. Standard DASHSCOPE_API_KEY / OPENAI_API_KEY are
