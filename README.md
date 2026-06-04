@@ -50,6 +50,22 @@ QUANT_MODE=kronos python3 server.py
 > Kronos 需要一个装了 torch 的独立 venv（Agent 主进程不依赖 torch，通过子进程调用，
 > 见 `CLAUDE.md` 的环境说明）。不配置也能用 mock 模式跑通全流程。
 
+### 云端 / 端侧切换
+
+用 `--backend` 选择模型后端，**默认云端**：
+
+```bash
+python3 agent.py "茅台最新行情"               # 默认 cloud（网关 qwen3.6-flash）
+python3 agent.py --backend stick "茅台最新行情" # 端侧（后摩 M50，本地 qwen3.6-35b-a3b）
+python3 server.py --backend stick             # 网页版走端侧
+```
+
+- `cloud`：云端网关 `qwen3.6-flash`（Phase 1，默认）
+- `stick`：端侧 daemon `http://127.0.0.1:8000`，本地 `qwen3.6-35b-a3b`（Phase 2）
+
+两个后端都走 OpenAI 兼容接口 + 原生 tool calling，只换端点和模型名。端侧部署细节见 `run-on-stick.md`。
+（也可用环境变量 `AGENT_BACKEND=stick`，或 `AGENT_BASE_URL`/`AGENT_MODEL` 精细覆盖。）
+
 ---
 
 ## 能问什么

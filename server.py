@@ -23,8 +23,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+import config
 import store
-from agent import Conversation
+from agent import Conversation, set_backend
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
@@ -181,9 +182,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="mano-alto web server")
+    ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND,
+                    help="cloud (gateway, default) or stick (on-device M50)")
+    args = ap.parse_args()
+    r = set_backend(args.backend)
+
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"Agent web UI on http://127.0.0.1:{PORT}  "
-          f"(QUANT_MODE={os.environ.get('QUANT_MODE', 'mock')}, "
+          f"(backend={r['backend']} model={r['model']}, "
+          f"QUANT_MODE={os.environ.get('QUANT_MODE', 'mock')}, "
           f"sessions -> {store.SESSIONS_DIR})")
     try:
         server.serve_forever()

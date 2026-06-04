@@ -24,12 +24,58 @@ API_KEY = (
     or os.environ.get("OPENAI_API_KEY")
     or ""
 )
-BASE_URL = os.environ.get("AGENT_BASE_URL", "https://llm-gateway.mlamp.cn/v1")
-MODEL = os.environ.get("AGENT_MODEL", "qwen3.6-flash")
 
+# Two backends, switchable at launch via --backend (or AGENT_BACKEND env):
+#   cloud  : the cloud gateway (Phase 1, default) — qwen3.6-flash
+#   stick  : the on-device Houmo M50 daemon (Phase 2) — local qwen3.6-35b-a3b
+# Both speak the OpenAI-compatible API and do native tool calling, so only the
+# endpoint + model name change. See run-on-stick.md.
+BACKENDS = {
+    "cloud": {
+        "base_url": "https://llm-gateway.mlamp.cn/v1",
+        "model": "qwen3.6-flash",
+        "tool_call_mode": "native",
+    },
+    "stick": {
+        "base_url": "http://127.0.0.1:8000/v1",
+        "model": "qwen3.6-35b-a3b",
+        "tool_call_mode": "native",
+    },
+}
+DEFAULT_BACKEND = "cloud"
+
+# Active backend; defaults to AGENT_BACKEND env or cloud. Explicit AGENT_BASE_URL
+# / AGENT_MODEL / TOOL_CALL_MODE env vars still override the preset (escape hatch).
+BACKEND = os.environ.get("AGENT_BACKEND", DEFAULT_BACKEND)
+if BACKEND not in BACKENDS:
+    BACKEND = DEFAULT_BACKEND
+_preset = BACKENDS[BACKEND]
+
+BASE_URL = os.environ.get("AGENT_BASE_URL") or _preset["base_url"]
+MODEL = os.environ.get("AGENT_MODEL") or _preset["model"]
 # Phase 2 hook: native = native tools param; prompt = schema injected into the
 # system prompt + regex-parsed tool calls.
-TOOL_CALL_MODE = os.environ.get("TOOL_CALL_MODE", "native")
+TOOL_CALL_MODE = os.environ.get("TOOL_CALL_MODE") or _preset["tool_call_mode"]
+
+
+def resolve_backend(name: str | None) -> dict:
+    """Resolve a backend preset by name, honoring env overrides.
+
+    Returns {backend, base_url, model, tool_call_mode}. Used by the --backend
+    CLI arg; the caller applies it via agent.set_backend(). Falls back to the
+    default backend on an unknown name.
+    """
+    b = name or BACKEND
+    if b not in BACKENDS:
+        b = DEFAULT_BACKEND
+    p = BACKENDS[b]
+    return {
+        "backend": b,
+        "base_url": os.environ.get("AGENT_BASE_URL") or p["base_url"],
+        "model": os.environ.get("AGENT_MODEL") or p["model"],
+        "tool_call_mode": os.environ.get("TOOL_CALL_MODE") or p["tool_call_mode"],
+    }
+
 
 # ========== agent guardrails ==========
 MAX_TURNS = 20                  # max tool-call turns

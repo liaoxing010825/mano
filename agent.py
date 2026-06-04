@@ -22,6 +22,7 @@ import json
 
 from openai import OpenAI
 
+import config
 from config import (
     API_KEY,
     BASE_URL,
@@ -36,6 +37,23 @@ from skills import get_roster as get_skill_roster
 from tools import dispatch, get_roster, get_schemas, get_tool_names, has_tool
 
 client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+
+
+def set_backend(name: str) -> dict:
+    """Switch the active backend (cloud / stick) at runtime.
+
+    Rebuilds the OpenAI client and the model name from the resolved preset, so a
+    --backend CLI arg can flip between the cloud gateway and the on-device stick
+    before the loop runs. Returns the resolved settings (for logging).
+    """
+    global client, MODEL
+    r = config.resolve_backend(name)
+    MODEL = r["model"]
+    config.MODEL = r["model"]
+    config.BASE_URL = r["base_url"]
+    config.TOOL_CALL_MODE = r["tool_call_mode"]
+    client = OpenAI(api_key=API_KEY, base_url=r["base_url"])
+    return r
 
 
 # ========== token accounting ==========
@@ -294,11 +312,20 @@ def agent_loop(user_input: str, verbose: bool = True) -> dict:
 
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
-    if len(sys.argv) > 1:
+    ap = argparse.ArgumentParser(description="mano-alto agent")
+    ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND,
+                    help="cloud (gateway, default) or stick (on-device M50)")
+    ap.add_argument("question", nargs="*", help="one-shot question; omit for REPL")
+    args = ap.parse_args()
+
+    r = set_backend(args.backend)
+    print(f"[backend={r['backend']} model={r['model']} url={r['base_url']}]")
+
+    if args.question:
         # One-shot mode: single question from argv.
-        out = agent_loop(" ".join(sys.argv[1:]))
+        out = agent_loop(" ".join(args.question))
         print(f"\n[stats] turns={out['turns']} peak_tokens={out['peak_tokens']} "
               f"tool_calls={len(out['tool_trace'])}")
     else:
