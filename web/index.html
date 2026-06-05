@@ -28,6 +28,37 @@
     margin-top: 10px; width: 100%; background: var(--accent); color: #fff;
     border: none; border-radius: 8px; padding: 8px; font-weight: 600; cursor: pointer;
   }
+  #addskill {
+    margin-top: 6px; width: 100%; background: transparent; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px; cursor: pointer;
+    font-size: 13px;
+  }
+  #addskill:hover { color: var(--text); border-color: var(--accent); }
+  /* skill management modal */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5);
+    display: flex; align-items: center; justify-content: center; z-index: 100; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    width: 560px; max-width: 92vw; max-height: 80vh; display: flex; flex-direction: column; }
+  .modal-head { display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 18px; border-bottom: 1px solid var(--border); font-weight: 600; }
+  .modal-head .x { background: none; border: none; color: var(--muted); font-size: 22px;
+    cursor: pointer; line-height: 1; }
+  .modal-head .x:hover { color: var(--text); }
+  .modal-body { padding: 16px 18px; overflow-y: auto; }
+  .upload { width: 100%; background: var(--accent); color: #fff; border: none;
+    border-radius: 8px; padding: 9px; font-weight: 600; cursor: pointer; margin-bottom: 14px; }
+  .skill-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    margin-bottom: 8px; display: flex; gap: 10px; align-items: flex-start; }
+  .skill-item .info { flex: 1; min-width: 0; }
+  .skill-item .nm { font-weight: 600; }
+  .skill-item .badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 6px; }
+  .badge.builtin { background: #1e3a5f; color: #8fc1ff; }
+  .badge.user { background: #2f3a22; color: #b6e08f; }
+  .badge.run { background: #3a2f22; color: #e0c08f; }
+  .skill-item .ds { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .skill-item .del { background: none; border: 1px solid var(--border); color: var(--err);
+    border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 12px; flex-shrink: 0; }
+  .skill-item .del:hover { border-color: var(--err); }
   #sessions { flex: 1; overflow-y: auto; padding: 8px; }
   .sess {
     padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px;
@@ -93,6 +124,8 @@
       <h1>mano-alto</h1>
       <div class="sub">金融研究 Agent</div>
       <button id="newchat">+ 新会话</button>
+      <button id="addskill">管理 Skill</button>
+      <input type="file" id="skillfile" accept=".md,.zip" style="display:none" />
     </div>
     <div id="sessions"></div>
   </aside>
@@ -106,6 +139,19 @@
       </div>
       <div class="hint">会话自动保存，可按 session 在左侧切换、刷新后仍在。</div>
     </footer>
+  </div>
+
+  <div id="skillmodal" class="modal-backdrop" style="display:none">
+    <div class="modal">
+      <div class="modal-head">
+        <span>管理 Skill</span>
+        <button id="skillclose" class="x">×</button>
+      </div>
+      <div class="modal-body">
+        <button id="uploadbtn" class="upload">+ 上传 Skill（.md / .zip）</button>
+        <div id="skilllist"></div>
+      </div>
+    </div>
   </div>
 
 <script>
@@ -136,6 +182,22 @@ function renderMarkdown(md){
 }
 function shortArgs(a){try{return JSON.stringify(JSON.parse(a));}catch(e){return a;}}
 
+// Format a tool call's display label + args. For the `skill` tool, show it as
+// "{name}-skill(...)" and drop the redundant `name` key from the args, e.g.
+//   skill({action:market_data,name:wind,inputs:[...]})  ->  wind-skill({action,inputs})
+function formatCall(tool, argsRaw){
+  if(tool==='skill'){
+    try{
+      const o=JSON.parse(argsRaw||'{}');
+      if(o && o.name){
+        const sname=o.name; const rest={...o}; delete rest.name;
+        return {label:`${sname}-skill`, args:JSON.stringify(rest)};
+      }
+    }catch(e){}
+  }
+  return {label:tool, args:shortArgs(argsRaw||'')};
+}
+
 // ---------- rendering ----------
 function clearChat(){ chatInner.innerHTML=''; }
 function showEmpty(){ chatInner.innerHTML='<div class="empty">开始一个新会话，或从左侧选择历史会话</div>'; }
@@ -158,7 +220,8 @@ function addAssistantShell(){
 function renderStepEvent(steps,ev,ctx){
   if(ev.type==='tool_call'){
     const d=document.createElement('details');d.className='step-d';
-    d.innerHTML=`<summary><span class="dot">●</span> <span class="t">${ev.tool}</span>(${escapeHtml(shortArgs(ev.args||'')).slice(0,120)})</summary>`;
+    const f=formatCall(ev.tool, ev.args||'');
+    d.innerHTML=`<summary><span class="dot">●</span> <span class="t">${escapeHtml(f.label)}</span>(${escapeHtml(f.args).slice(0,120)})</summary>`;
     steps.appendChild(d);ctx._last=d;scrollDown();
   }else if(ev.type==='tool_result'){
     if(ctx._last){const pre=document.createElement('pre');pre.textContent=(ev.result||'').slice(0,4000);ctx._last.appendChild(pre);
@@ -288,6 +351,67 @@ function onSendClick(){
 sendBtn.addEventListener('click',onSendClick);
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!busy)send();}});
 document.getElementById('newchat').addEventListener('click',newChat);
+
+// ---------- skill management ----------
+const skillFile=document.getElementById('skillfile');
+const skillModal=document.getElementById('skillmodal');
+const skillList=document.getElementById('skilllist');
+
+function openSkillModal(){ skillModal.style.display='flex'; renderSkillList(); }
+function closeSkillModal(){ skillModal.style.display='none'; }
+
+async function renderSkillList(){
+  skillList.innerHTML='<div class="ds">加载中…</div>';
+  try{
+    const r=await fetch('/api/skills'); const list=await r.json();
+    skillList.innerHTML='';
+    for(const s of list){
+      const it=document.createElement('div');it.className='skill-item';
+      const badges=`<span class="badge ${s.source}">${s.source==='builtin'?'内置':'用户'}</span>`
+        +(s.runnable?'<span class="badge run">可执行</span>':'');
+      const del=s.source==='user'
+        ? `<button class="del" data-name="${escapeHtml(s.name)}">删除</button>` : '';
+      it.innerHTML=`<div class="info"><div class="nm">${escapeHtml(s.name)}${badges}</div>`
+        +`<div class="ds">${escapeHtml(s.description||'')}</div></div>${del}`;
+      skillList.appendChild(it);
+    }
+    skillList.querySelectorAll('.del').forEach(b=>b.addEventListener('click',()=>deleteSkill(b.dataset.name)));
+  }catch(e){ skillList.innerHTML='<div class="ds">加载失败: '+e+'</div>'; }
+}
+
+async function deleteSkill(name){
+  if(!confirm(`确定删除 skill「${name}」？`))return;
+  try{
+    const r=await fetch('/api/skills/delete',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name})});
+    const res=await r.json();
+    if(!res.ok)alert('删除失败: '+(res.message||res.error||'unknown'));
+  }catch(e){alert('删除失败: '+e);}
+  renderSkillList();
+}
+
+document.getElementById('addskill').addEventListener('click',openSkillModal);
+document.getElementById('skillclose').addEventListener('click',closeSkillModal);
+skillModal.addEventListener('click',e=>{if(e.target===skillModal)closeSkillModal();});
+document.getElementById('uploadbtn').addEventListener('click',()=>skillFile.click());
+
+skillFile.addEventListener('change',async()=>{
+  const file=skillFile.files[0]; if(!file)return;
+  const kind=file.name.toLowerCase().endsWith('.zip')?'zip':'md';
+  const buf=await file.arrayBuffer();
+  let bin=''; const bytes=new Uint8Array(buf);
+  for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+  const b64=btoa(bin);
+  try{
+    const r=await fetch('/api/skills/upload',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({filename:file.name,kind,content_b64:b64})});
+    const res=await r.json();
+    if(!res.ok)alert('添加失败: '+(res.error||'unknown'));
+  }catch(e){alert('上传失败: '+e);}
+  skillFile.value='';
+  renderSkillList();
+});
+
 loadSessionList();
 // Restore the session named in the URL (?sid=...) on load, if any.
 const _sid=urlSid();

@@ -116,18 +116,22 @@ def tool_skill(args: dict) -> str:
         valid = get_actions(name)
         if valid and action not in valid:
             return f"Error: unknown action '{action}' for skill '{name}'. Valid: {valid}"
-        if action in _QUERY_ACTIONS:
-            query = args.get("query", "") or ""
-            if not query:
-                return f"Error: action '{action}' needs a `query` (name or code to look up)."
-            return run_executable(name, action, query=query)
-        if action in _NO_INPUT_ACTIONS:
-            return run_executable(name, action, None)
+        query = args.get("query", "") or ""
         pairs = args.get("inputs", []) or []
-        if not pairs:
-            return (f"Error: action '{action}' needs `inputs` as [{{name, code}}] pairs, "
-                    f'e.g. [{{"name":"贵州茅台","code":"600519.SH"}}].')
-        return run_executable(name, action, pairs)
+        # wind has specific arg contracts per action; enforce them for good errors.
+        if name == "wind":
+            if action in _QUERY_ACTIONS:
+                if not query:
+                    return f"Error: action '{action}' needs a `query` (name or code to look up)."
+                return run_executable(name, action, query=query)
+            if action in _NO_INPUT_ACTIONS:
+                return run_executable(name, action, None)
+            if not pairs:
+                return (f"Error: action '{action}' needs `inputs` as [{{name, code}}] pairs, "
+                        f'e.g. [{{"name":"贵州茅台","code":"600519.SH"}}].')
+            return run_executable(name, action, pairs)
+        # Generic uploaded skill: pass through whatever args the model supplied.
+        return run_executable(name, action, pairs or None, query=query)
 
     # Doc mode: progressive disclosure.
     return get_body(name, args.get("args", ""))

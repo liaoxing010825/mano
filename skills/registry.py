@@ -24,11 +24,14 @@ import subprocess
 import sys
 
 SKILLS_DIR = os.path.dirname(os.path.abspath(__file__))
+# User-installed skills (uploaded via the web UI) live outside the repo so they
+# are not version-controlled and survive across checkouts.
+USER_SKILLS_DIR = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills")
 
 # Timeout for a skill's executable (seconds).
 _EXEC_TIMEOUT = 60
 
-# name -> {"description", "when_to_use", "path", "executable", "actions"}
+# name -> {"description", "when_to_use", "path", "executable", "actions", "source"}
 _REGISTRY: dict[str, dict] = {}
 
 
@@ -56,22 +59,24 @@ def _parse_frontmatter(text: str) -> tuple[dict, str]:
     return fm, body
 
 
-def _scan() -> None:
-    """Discover skills: read each skills/*/SKILL.md frontmatter into the registry."""
-    _REGISTRY.clear()
-    for entry in sorted(os.listdir(SKILLS_DIR)):
-        skill_dir = os.path.join(SKILLS_DIR, entry)
+def _scan_dir(base: str, source: str) -> None:
+    """Register every <base>/<entry>/SKILL.md. Skips a skill whose name is already
+    registered (built-in scanned first, so it wins on clash — protects core skills
+    like wind from being shadowed by an upload)."""
+    if not os.path.isdir(base):
+        return
+    for entry in sorted(os.listdir(base)):
+        skill_dir = os.path.join(base, entry)
         skill_md = os.path.join(skill_dir, "SKILL.md")
         if not os.path.isfile(skill_md):
             continue
         with open(skill_md, "r", encoding="utf-8") as f:
             fm, _ = _parse_frontmatter(f.read())
         name = fm.get("name", entry)
-        # Optional executable: a script in the skill dir the skill tool can run
-        # directly with structured args (frontmatter `executable: fetch.py`).
+        if name in _REGISTRY:
+            continue  # earlier source wins
         exe = fm.get("executable", "")
         exe_path = os.path.join(skill_dir, exe) if exe else ""
-        # Optional `actions:` lists the valid --action values, for the tool schema.
         actions = [a.strip() for a in fm.get("actions", "").split(",") if a.strip()]
         _REGISTRY[name] = {
             "description": fm.get("description", ""),
@@ -79,11 +84,51 @@ def _scan() -> None:
             "path": skill_md,
             "executable": exe_path,
             "actions": actions,
+            "source": source,
         }
+
+
+def _scan() -> None:
+    """Discover skills from the built-in dir, then the user dir."""
+    _REGISTRY.clear()
+    _scan_dir(SKILLS_DIR, "builtin")        # built-in first -> wins on name clash
+    _scan_dir(USER_SKILLS_DIR, "user")
+
+
+def rescan() -> None:
+    """Reload the registry from disk (after a skill is uploaded)."""
+    _scan()
+
+
+def delete_user_skill(name: str) -> tuple[bool, str]:
+    """Delete a user-installed skill (~/.mano-alto/skills/<name>), then rescan.
+
+    Only user skills can be removed; built-in skills are protected. Returns
+    (ok, message).
+    """
+    import shutil
+    meta = _REGISTRY.get(name)
+    if meta and meta.get("source") == "builtin":
+        return False, f"'{name}' is a built-in skill and cannot be deleted"
+    target = os.path.join(USER_SKILLS_DIR, name)
+    if not os.path.isdir(target):
+        return False, f"user skill '{name}' not found"
+    shutil.rmtree(target)
+    _scan()
+    return True, f"deleted '{name}'"
 
 
 def get_skill_names() -> list[str]:
     return list(_REGISTRY.keys())
+
+
+def list_skills() -> list[dict]:
+    """Summaries for the UI: name, description, source, runnable."""
+    return [
+        {"name": n, "description": m["description"], "source": m.get("source", "builtin"),
+         "runnable": bool(m.get("executable")), "actions": m.get("actions", [])}
+        for n, m in _REGISTRY.items()
+    ]
 
 
 def has_skill(name: str) -> bool:
@@ -132,6 +177,11 @@ def get_executable_skills() -> list[str]:
     return [n for n, m in _REGISTRY.items() if m.get("executable")]
 
 
+def _project_data_dir() -> str:
+    """Absolute path to the project's data/ workspace (sibling of skills/)."""
+    return os.path.join(os.path.dirname(SKILLS_DIR), "data")
+
+
 def run_executable(name: str, action: str, pairs: list | None = None,
                    query: str = "") -> str:
     """Run a skill's bundled executable with STRUCTURED args.
@@ -159,7 +209,11 @@ def run_executable(name: str, action: str, pairs: list | None = None,
     # Force the child to emit UTF-8 stdout (its prints contain Chinese). Without
     # this, a Windows GBK console locale makes the child's print() fail or the
     # parent's pipe decode crash — both leave the model with empty/garbled output.
+    # Also pass MANO_ALTO_DATA so a skill installed OUTSIDE the repo (an upload in
+    # ~/.mano-alto/skills/) can still locate the project's data/ workspace instead
+    # of guessing from its own path.
     child_env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    child_env.setdefault("MANO_ALTO_DATA", _project_data_dir())
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True,

@@ -30,7 +30,10 @@ import sys
 
 SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+# Prefer MANO_ALTO_DATA (set by the skill runner) so this works even when the
+# skill is installed outside the repo (an uploaded copy in ~/.mano-alto/skills/);
+# fall back to the in-repo layout when run standalone.
+DATA_DIR = os.environ.get("MANO_ALTO_DATA") or os.path.join(PROJECT_ROOT, "data")
 WIND_DIR = os.path.join(DATA_DIR, "wind")
 
 WIND_MODE = os.environ.get("WIND_MODE", "mock")

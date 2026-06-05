@@ -79,12 +79,129 @@ class Handler(BaseHTTPRequestHandler):
         self._send_headers(status, "application/json; charset=utf-8")
         self.wfile.write(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+    def _handle_skill_upload(self):
+        """Install an uploaded skill into ~/.mano-alto/skills/.
+
+        Body JSON: {filename, kind: "md"|"zip", content_b64}.
+          - md  : a single SKILL.md -> wrapped in a dir named after the skill.
+          - zip : extracted; must contain a SKILL.md (at root or one level deep).
+        Validates SKILL.md has YAML frontmatter with a `name`. A re-upload of the
+        same skill name overwrites the previous user copy. Built-in skills always
+        win (registry scans built-in first), so an upload can't shadow wind.
+        """
+        import base64
+        import io
+        import shutil
+        import zipfile
+        import skills as skills_pkg
+        from skills.registry import _parse_frontmatter, SKILLS_DIR
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            raw = base64.b64decode(payload.get("content_b64", ""))
+            kind = payload.get("kind", "")
+        except (ValueError, json.JSONDecodeError, Exception):  # noqa: BLE001
+            self._send_json({"ok": False, "error": "bad upload payload"}, status=400)
+            return
+
+        user_dir = skills_pkg.USER_SKILLS_DIR
+        os.makedirs(user_dir, exist_ok=True)
+
+        # 1. Materialize the skill's SKILL.md text + the set of files to install.
+        #    files: list of (relative_path, bytes). Always includes SKILL.md.
+        try:
+            if kind == "md":
+                skill_md_text = raw.decode("utf-8")
+                files = [("SKILL.md", raw)]
+            elif kind == "zip":
+                zf = zipfile.ZipFile(io.BytesIO(raw))
+                names = [n for n in zf.namelist() if not n.endswith("/")]
+                md_candidates = [n for n in names if os.path.basename(n) == "SKILL.md"]
+                if not md_candidates:
+                    self._send_json({"ok": False, "error": "zip has no SKILL.md"}, status=400)
+                    return
+                # Use the shallowest SKILL.md; strip its parent prefix from all files.
+                md_path = min(md_candidates, key=lambda n: n.count("/"))
+                prefix = md_path[: -len("SKILL.md")]
+                skill_md_text = zf.read(md_path).decode("utf-8")
+                files = []
+                for n in names:
+                    if prefix and not n.startswith(prefix):
+                        continue
+                    rel = n[len(prefix):] if prefix else n
+                    if rel:
+                        files.append((rel, zf.read(n)))
+            else:
+                self._send_json({"ok": False, "error": "kind must be md or zip"}, status=400)
+                return
+        except (UnicodeDecodeError, zipfile.BadZipFile) as e:
+            self._send_json({"ok": False, "error": f"unreadable upload: {e}"}, status=400)
+            return
+
+        # 2. Validate SKILL.md: frontmatter present + required `name`.
+        if not skill_md_text.lstrip().startswith("---"):
+            self._send_json({"ok": False, "error": "SKILL.md missing YAML frontmatter (--- ... ---)"}, status=400)
+            return
+        fm, _ = _parse_frontmatter(skill_md_text)
+        name = (fm.get("name") or "").strip()
+        if not name:
+            self._send_json({"ok": False, "error": "SKILL.md frontmatter missing required 'name'"}, status=400)
+            return
+        if not fm.get("description"):
+            self._send_json({"ok": False, "error": "SKILL.md frontmatter missing required 'description'"}, status=400)
+            return
+        # Don't let an upload claim a built-in skill's name (built-in wins anyway,
+        # but reject early with a clear message).
+        if os.path.isdir(os.path.join(SKILLS_DIR, name)):
+            self._send_json({"ok": False, "error": f"'{name}' is a built-in skill; choose another name"}, status=409)
+            return
+
+        # 3. Install: overwrite any prior user copy of the same name.
+        dest = os.path.join(user_dir, name)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        os.makedirs(dest, exist_ok=True)
+        for rel, data in files:
+            target = os.path.join(dest, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as f:
+                f.write(data)
+
+        # 4. Reload registry so the skill is immediately usable.
+        skills_pkg.rescan()
+        self._send_json({"ok": True, "name": name,
+                         "runnable": skills_pkg.has_executable(name),
+                         "skills": skills_pkg.get_skill_names()})
+
+    def _handle_skill_delete(self):
+        """Delete a user-installed skill. Body JSON: {name}. Built-in skills are
+        protected and refused."""
+        import skills as skills_pkg
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"ok": False, "error": "bad request"}, status=400)
+            return
+        name = (payload.get("name") or "").strip()
+        if not name:
+            self._send_json({"ok": False, "error": "missing name"}, status=400)
+            return
+        ok, msg = skills_pkg.delete_user_skill(name)
+        self._send_json({"ok": ok, "message": msg,
+                         "skills": skills_pkg.get_skill_names()},
+                        status=200 if ok else 400)
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             self._serve_file()
         elif parsed.path == "/api/sessions":
             self._send_json(store.list_sessions())
+        elif parsed.path == "/api/skills":
+            import skills
+            self._send_json(skills.list_skills())
         elif parsed.path == "/api/session":
             sid = (parse_qs(parsed.query).get("id") or [""])[0]
             record = store.load_session(sid)
@@ -109,7 +226,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if urlparse(self.path).path != "/api/chat":
+        path = urlparse(self.path).path
+        if path == "/api/skills/upload":
+            self._handle_skill_upload()
+            return
+        if path == "/api/skills/delete":
+            self._handle_skill_delete()
+            return
+        if path != "/api/chat":
             self._send_headers(404, "text/plain; charset=utf-8")
             self.wfile.write(b"not found")
             return
