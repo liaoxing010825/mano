@@ -50,13 +50,30 @@ except Exception as e:  # noqa: BLE001
     print(f"[asr] warmup skipped: {e}", flush=True)
 
 
-def transcribe(audio_bytes: bytes, suffix: str, lang: str) -> str:
+def transcribe(audio_bytes: bytes, suffix: str, lang: str) -> tuple[str, dict]:
+    """Transcribe and return (text, stats). stats holds funasr's speed numbers
+    (rtf / forward / extract_feat / load_data), parsed from its progress output —
+    funasr computes them but only prints them, it doesn't return them."""
+    import contextlib
+    import io
+    import re
+
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
         f.write(audio_bytes)
         path = f.name
     try:
-        res = _model.generate(input=[path], cache={}, batch_size=1, language=lang, itn=True)
-        return (res[0]["text"] if res else "").strip()
+        # funasr writes "{'load_data': .., 'extract_feat': .., 'forward': ..,
+        # 'rtf': ..}" to stderr (tqdm). Capture and parse it.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = _model.generate(input=[path], cache={}, batch_size=1, language=lang, itn=True)
+        text = (res[0]["text"] if res else "").strip()
+
+        stats: dict = {}
+        m = re.findall(r"'(load_data|extract_feat|forward|rtf)':\s*'?([\d.]+)'?", err.getvalue())
+        for k, v in m:
+            stats[k] = float(v)
+        return text, stats
     finally:
         try:
             os.remove(path)
@@ -105,8 +122,17 @@ class Handler(BaseHTTPRequestHandler):
             lang = q.get("lang", [DEFAULT_LANG])[0]
         try:
             t = time.perf_counter()
-            text = transcribe(audio, suffix, lang)
-            self._json({"text": text, "elapsed": round(time.perf_counter() - t, 2)})
+            text, stats = transcribe(audio, suffix, lang)
+            elapsed = round(time.perf_counter() - t, 2)
+            # Log the speed numbers: rtf (real-time factor = forward / audio_time),
+            # forward (model inference s), extract_feat (fbank s).
+            rtf = stats.get("rtf")
+            print(
+                f"[asr] elapsed={elapsed}s rtf={rtf} forward={stats.get('forward')}s "
+                f"extract_feat={stats.get('extract_feat')}s  text={text[:40]!r}",
+                flush=True,
+            )
+            self._json({"text": text, "elapsed": elapsed, "stats": stats})
         except Exception as e:  # noqa: BLE001
             self._json({"error": str(e)}, status=500)
 

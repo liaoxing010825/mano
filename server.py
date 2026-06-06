@@ -252,8 +252,9 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             self._serve_file()
-        elif parsed.path.startswith("/assets/"):
-            self._serve_asset(parsed.path)
+        elif parsed.path.startswith("/assets/") or parsed.path.startswith("/logos/") \
+                or parsed.path in ("/favicon.svg", "/favicon.ico"):
+            self._serve_static(parsed.path)
         elif parsed.path == "/api/sessions":
             self._send_json(store.list_sessions())
         elif parsed.path == "/api/skills":
@@ -285,18 +286,23 @@ class Handler(BaseHTTPRequestHandler):
         self._send_headers(200, "text/html; charset=utf-8")
         self.wfile.write(body)
 
-    def _serve_asset(self, path: str):
-        # Serve built static assets from web/dist/assets/. Guard against traversal.
-        rel = path.lstrip("/")                       # e.g. assets/index-xyz.js
-        full = os.path.normpath(os.path.join(WEB_DIST, rel.split("assets/", 1)[-1]))
-        full = os.path.join(WEB_DIST, "assets", os.path.basename(full))
-        if not os.path.isfile(full):
+    def _serve_static(self, path: str):
+        # Serve a static file from web/dist (assets, logos, favicon). Resolve the
+        # path under WEB_DIST and reject anything that escapes it (traversal guard).
+        rel = path.lstrip("/")
+        full = os.path.normpath(os.path.join(WEB_DIST, rel))
+        if not full.startswith(os.path.normpath(WEB_DIST) + os.sep) or not os.path.isfile(full):
             self._send_headers(404, "text/plain; charset=utf-8")
-            self.wfile.write(b"asset not found")
+            self.wfile.write(b"not found")
             return
-        ctype = "application/javascript" if full.endswith(".js") else \
-                "text/css" if full.endswith(".css") else \
-                "image/svg+xml" if full.endswith(".svg") else "application/octet-stream"
+        ctype = (
+            "application/javascript" if full.endswith(".js") else
+            "text/css" if full.endswith(".css") else
+            "image/svg+xml" if full.endswith(".svg") else
+            "image/x-icon" if full.endswith(".ico") else
+            "image/png" if full.endswith(".png") else
+            "application/octet-stream"
+        )
         with open(full, "rb") as f:
             body = f.read()
         self._send_headers(200, ctype + "; charset=utf-8", {"Cache-Control": "max-age=31536000"})

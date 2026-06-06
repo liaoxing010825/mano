@@ -1,0 +1,13 @@
+<svg width="64" height="64" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="mano-alto M logo">
+  <rect width="64" height="64" rx="14" fill="#0a0c0f"/>
+  <rect width="64" height="64" rx="14" fill="none" stroke="#222a35" stroke-width="1"/>
+  <!-- "M" drawn as a zig-zag line chart, overall rising left-to-right -->
+  <polyline points="14,46 14,24 26,38 38,20 50,34 50,46"
+            fill="none" stroke="#3ba3ff" stroke-width="3.2"
+            stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- data point dots: the two peaks of the M -->
+  <circle cx="14" cy="24" r="2.6" fill="#26d07c"/>
+  <circle cx="38" cy="20" r="2.6" fill="#26d07c"/>
+  <!-- subtle baseline -->
+  <line x1="13" y1="50" x2="51" y2="50" stroke="#222a35" stroke-width="1.5"/>
+</svg>

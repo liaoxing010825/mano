@@ -1,0 +1,10 @@
+<svg width="64" height="64" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="mano-alto hand-and-trend logo">
+  <rect width="64" height="64" rx="14" fill="#0a0c0f"/>
+  <rect width="64" height="64" rx="14" fill="none" stroke="#222a35" stroke-width="1"/>
+  <!-- abstract raised hand / upward chevron palm -->
+  <path d="M20 46 L20 30 a3 3 0 0 1 6 0 L26 27 a3 3 0 0 1 6 0 L32 27 a3 3 0 0 1 6 0 L38 30 a3 3 0 0 1 6 0 L44 40 a8 8 0 0 1 -8 8 L26 48 a6 6 0 0 1 -6 -2 Z"
+        fill="none" stroke="#7d8896" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- rising trend line through the palm -->
+  <polyline points="21,40 28,34 34,37 44,24" fill="none" stroke="#3ba3ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="24" r="2.6" fill="#26d07c"/>
+</svg>

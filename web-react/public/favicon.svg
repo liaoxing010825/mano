@@ -1,0 +1,13 @@
+<svg width="64" height="64" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="mano-alto terminal pulse logo">
+  <rect width="64" height="64" rx="14" fill="#0a0c0f"/>
+  <rect width="64" height="64" rx="14" fill="none" stroke="#222a35" stroke-width="1"/>
+  <!-- inner terminal screen -->
+  <rect x="12" y="14" width="40" height="36" rx="6" fill="#11151b" stroke="#222a35" stroke-width="1.5"/>
+  <!-- terminal prompt caret (top-left) -->
+  <polyline points="17,20 20,23 17,26" fill="none" stroke="#7d8896" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- pulse / market waveform -->
+  <polyline points="16,38 22,38 26,30 31,42 36,26 41,38 48,38"
+            fill="none" stroke="#3ba3ff" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="48" cy="38" r="2.4" fill="#26d07c"/>
+</svg>
