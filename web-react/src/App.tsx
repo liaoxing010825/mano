@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import Sidebar from "./components/Sidebar";
+import Composer from "./components/Composer";
+import ToolSteps from "./components/ToolSteps";
+import SkillModal from "./components/SkillModal";
+import {
+  listSessions,
+  getSession,
+  deleteSession,
+  streamChat,
+  type SessionSummary,
+  type ToolEvent,
+  type TurnStats,
+} from "./api";
+
+// A rendered turn in the chat view.
+interface ChatTurn {
+  user: string;
+  events: ToolEvent[];
+  final: string;
+  stats: TurnStats | null;
+  streaming: boolean;
+  error?: boolean;
+}
+
+export default function App() {
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [showSkills, setShowSkills] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
+
+  function refreshSessions() {
+    listSessions().then(setSessions).catch(() => {});
+  }
+  useEffect(() => {
+    refreshSessions();
+    const sid = new URL(window.location.href).searchParams.get("sid");
+    if (sid) openSession(sid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });
+  }, [turns]);
+
+  function setUrlSid(id: string | null) {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("sid", id);
+    else url.searchParams.delete("sid");
+    window.history.replaceState({}, "", url);
+  }
+
+  async function openSession(id: string) {
+    if (busy) return;
+    setSessionId(id);
+    setUrlSid(id);
+    const rec = await getSession(id);
+    if (!rec) {
+      setTurns([]);
+      return;
+    }
+    setTurns(
+      rec.turns.map((t) => ({
+        user: t.user,
+        events: t.events || [],
+        final: t.final,
+        stats: t.stats,
+        streaming: false,
+      })),
+    );
+    refreshSessions();
+  }
+
+  function newChat() {
+    if (busy) return;
+    setSessionId(null);
+    setTurns([]);
+    setUrlSid(null);
+  }
+
+  async function onDeleteSession(id: string, title: string) {
+    if (!confirm(`删除会话「${title || id}」？此操作不可撤销。`)) return;
+    await deleteSession(id);
+    if (id === sessionId) newChat();
+    refreshSessions();
+  }
+
+  async function send(text: string) {
+    setBusy(true);
+    // optimistic: append the user's turn with an empty streaming assistant slot
+    setTurns((prev) => [
+      ...prev,
+      { user: text, events: [], final: "", stats: null, streaming: true },
+    ]);
+    const ac = new AbortController();
+    abortRef.current = ac;
+    try {
+      await streamChat(
+        sessionId,
+        text,
+        (ev) => {
+          if (ev.type === "session") {
+            setSessionId(ev.session_id);
+            setUrlSid(ev.session_id);
+          } else if (ev.type === "tool_call" || ev.type === "tool_result" || ev.type === "compaction") {
+            setTurns((prev) => {
+              const next = [...prev];
+              const last = { ...next[next.length - 1] };
+              last.events = [...last.events, ev as ToolEvent];
+              next[next.length - 1] = last;
+              return next;
+            });
+          } else if (ev.type === "final") {
+            setTurns((prev) => {
+              const next = [...prev];
+              next[next.length - 1] = {
+                ...next[next.length - 1],
+                final: ev.text,
+                stats: { turns: ev.turns, tool_calls: ev.tool_calls, peak_tokens: ev.peak_tokens },
+                streaming: false,
+              };
+              return next;
+            });
+          } else if (ev.type === "error") {
+            setTurns((prev) => {
+              const next = [...prev];
+              next[next.length - 1] = {
+                ...next[next.length - 1],
+                final: "[错误] " + ev.text,
+                streaming: false,
+                error: true,
+              };
+              return next;
+            });
+          }
+        },
+        ac.signal,
+      );
+    } catch (e) {
+      setTurns((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.streaming) {
+          next[next.length - 1] = { ...last, final: "[请求失败] " + e, streaming: false, error: true };
+        }
+        return next;
+      });
+    }
+    abortRef.current = null;
+    setBusy(false);
+    refreshSessions();
+  }
+
+  function stop() {
+    abortRef.current?.abort();
+  }
+
+  return (
+    <div className="h-full flex">
+      <Sidebar
+        sessions={sessions}
+        activeId={sessionId}
+        onOpen={openSession}
+        onNew={newChat}
+        onDelete={onDeleteSession}
+        onManageSkills={() => setShowSkills(true)}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <div ref={chatRef} className="flex-1 overflow-y-auto px-5 py-6">
+          <div className="max-w-3xl mx-auto">
+            {turns.length === 0 && (
+              <div className="text-center text-term-muted mt-24">
+                <div className="text-2xl font-semibold text-term-text mb-2">Where should we begin?</div>
+                <div className="text-sm">开始一个新会话，或从左侧选择历史会话</div>
+              </div>
+            )}
+            {turns.map((t, i) => (
+              <div key={i} className="mb-7">
+                {/* user */}
+                <div className="mb-3 flex justify-end">
+                  <div className="bg-term-accent/15 border border-term-accent/25 rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] whitespace-pre-wrap">
+                    {t.user}
+                  </div>
+                </div>
+                {/* assistant */}
+                <div>
+                  <ToolSteps events={t.events} />
+                  {t.streaming && !t.final && (
+                    <div className="text-sm text-term-muted animate-pulse">思考中…</div>
+                  )}
+                  {t.final && (
+                    <div
+                      className={`prose-term ${t.error ? "text-term-down" : ""}`}
+                      style={{ lineHeight: 1.7 }}
+                    >
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.final}</ReactMarkdown>
+                    </div>
+                  )}
+                  {t.stats && t.stats.turns !== undefined && (
+                    <div className="text-[11px] text-term-faint num mt-2">
+                      轮次 {t.stats.turns} · 工具调用 {t.stats.tool_calls} · 上下文峰值{" "}
+                      {t.stats.peak_tokens} tokens
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="border-t border-term-border">
+          <Composer busy={busy} onSend={send} onStop={stop} />
+        </div>
+      </div>
+
+      {showSkills && <SkillModal onClose={() => setShowSkills(false)} />}
+    </div>
+  );
+}

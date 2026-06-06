@@ -1,0 +1,171 @@
+import { useRef, useState } from "react";
+import { IconMic, IconSend, IconStop, IconSpinner } from "../icons";
+import { transcribe } from "../api";
+
+// Turn a getUserMedia failure into an actionable message that tells the user
+// exactly where to fix it (macOS system privacy vs. browser site permission vs.
+// insecure origin vs. no device).
+function micErrorHelp(e: Error): string {
+  const name = e.name || "";
+  const msg = e.message || "";
+  // macOS system-level block (TCC): "Permission denied by system"
+  if (name === "NotAllowedError" && /by system/i.test(msg)) {
+    return (
+      "麦克风被 macOS 系统拦截了。\n\n" +
+      "请到「系统设置 → 隐私与安全性 → 麦克风」里，打开你浏览器（如 Google Chrome）的开关，" +
+      "然后完全退出浏览器（Cmd+Q）再重新打开。"
+    );
+  }
+  // User clicked "Block", or site-level permission denied
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return (
+      "浏览器没有麦克风权限。\n\n" +
+      "点击地址栏左侧的锁/权限图标 →「网站设置」→ 把「麦克风」改为「允许」，然后刷新页面。"
+    );
+  }
+  // No microphone hardware
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "没有检测到麦克风设备，请确认麦克风已连接。";
+  }
+  // Mic busy / hardware error
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "麦克风被其他程序占用（如会议软件），请先关闭它们再试。";
+  }
+  // Non-secure origin (http on a LAN IP, not localhost)
+  if (!window.isSecureContext) {
+    return (
+      "当前页面不是安全来源，浏览器禁止使用麦克风。\n\n" +
+      "请用 http://127.0.0.1:8800 或 http://localhost:8800 访问（不要用局域网 IP）。"
+    );
+  }
+  return "无法访问麦克风：" + (msg || name || "未知错误");
+}
+
+export default function Composer({
+  busy,
+  onSend,
+  onStop,
+}: {
+  busy: boolean;
+  onSend: (text: string) => void;
+  onStop: () => void;
+}) {
+  const [text, setText] = useState("");
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  function grow() {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, 200) + "px";
+  }
+
+  function submit() {
+    const t = text.trim();
+    if (!t || busy) return;
+    onSend(t);
+    setText("");
+    requestAnimationFrame(grow);
+  }
+
+  async function toggleMic() {
+    if (recording) {
+      recRef.current?.stop();
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      alert(micErrorHelp(e as Error));
+      return;
+    }
+    chunksRef.current = [];
+    const rec = new MediaRecorder(stream);
+    recRef.current = rec;
+    rec.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      setRecording(false);
+      setTranscribing(true);
+      const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+      try {
+        const res = await transcribe(blob);
+        if (res.ok && res.text) {
+          setText((prev) => (prev ? prev.trim() + " " : "") + res.text);
+          requestAnimationFrame(grow);
+          taRef.current?.focus();
+        } else {
+          alert("转写失败: " + (res.error || "空结果"));
+        }
+      } catch (e) {
+        alert("转写请求失败: " + e);
+      }
+      setTranscribing(false);
+    };
+    rec.start();
+    setRecording(true);
+  }
+
+  return (
+    <div className="px-5 pt-3 pb-4">
+      <div className="max-w-3xl mx-auto">
+        <div className="flex items-end gap-2 bg-term-panel border border-term-border rounded-3xl pl-4 pr-2 py-2 focus-within:border-term-accent/60 transition">
+          <textarea
+            ref={taRef}
+            rows={1}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              grow();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder="问点什么，例如：用量化模型预测茅台走势…"
+            className="flex-1 bg-transparent resize-none outline-none py-1.5 leading-relaxed text-term-text placeholder:text-term-faint max-h-[200px]"
+          />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={toggleMic}
+              disabled={transcribing}
+              title="语音输入"
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
+                recording
+                  ? "bg-term-down text-white animate-pulse"
+                  : "text-term-muted hover:bg-term-panel2 hover:text-term-text"
+              } disabled:opacity-50`}
+            >
+              {transcribing ? (
+                <IconSpinner className="w-[19px] h-[19px] animate-spin" />
+              ) : recording ? (
+                <IconStop className="w-[18px] h-[18px]" />
+              ) : (
+                <IconMic className="w-[19px] h-[19px]" />
+              )}
+            </button>
+            <button
+              onClick={busy ? onStop : submit}
+              title={busy ? "停止" : "发送"}
+              className={`w-9 h-9 rounded-full flex items-center justify-center text-white transition ${
+                busy ? "bg-term-down" : "bg-term-accent hover:brightness-110"
+              }`}
+            >
+              {busy ? <IconStop className="w-[18px] h-[18px]" /> : <IconSend className="w-[19px] h-[19px]" />}
+            </button>
+          </div>
+        </div>
+        <div className="text-center text-[11px] text-term-faint mt-2">
+          Enter 发送 · Shift+Enter 换行 · 点麦克风说话再点停止转写
+        </div>
+      </div>
+    </div>
+  );
+}

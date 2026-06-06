@@ -10,7 +10,7 @@ Run:
     PORT=9000 python3 server.py
 
 Routes:
-    GET  /                  -> web/index.html
+    GET  /                  -> web/dist (React) or legacy/index.html
     GET  /api/sessions      -> [{session_id, title, updated_at, turn_count}, ...]
     GET  /api/session?id=   -> full session (turns for rendering)
     POST /api/chat          -> SSE stream of agent events for one user turn
@@ -29,6 +29,7 @@ from agent import Conversation, set_backend
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
+WEB_DIST = os.path.join(WEB_DIR, "dist")   # built React app (preferred when present)
 PORT = int(os.environ.get("PORT", "8800"))
 
 # session_id -> {"convo": Conversation, "record": dict, "lock": Lock}
@@ -251,6 +252,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             self._serve_file()
+        elif parsed.path.startswith("/assets/"):
+            self._serve_asset(parsed.path)
         elif parsed.path == "/api/sessions":
             self._send_json(store.list_sessions())
         elif parsed.path == "/api/skills":
@@ -268,15 +271,35 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"not found")
 
     def _serve_file(self):
-        path = os.path.join(WEB_DIR, "index.html")
+        # Prefer the built React app (web/dist/index.html); fall back to the
+        # legacy single-file UI (legacy/index.html) if no build is present.
+        dist_index = os.path.join(WEB_DIST, "index.html")
+        path = dist_index if os.path.isfile(dist_index) else os.path.join(BASE_DIR, "legacy", "index.html")
         try:
             with open(path, "rb") as f:
                 body = f.read()
         except FileNotFoundError:
             self._send_headers(404, "text/plain; charset=utf-8")
-            self.wfile.write(b"web/index.html not found")
+            self.wfile.write(b"no UI found (build web-react)")
             return
         self._send_headers(200, "text/html; charset=utf-8")
+        self.wfile.write(body)
+
+    def _serve_asset(self, path: str):
+        # Serve built static assets from web/dist/assets/. Guard against traversal.
+        rel = path.lstrip("/")                       # e.g. assets/index-xyz.js
+        full = os.path.normpath(os.path.join(WEB_DIST, rel.split("assets/", 1)[-1]))
+        full = os.path.join(WEB_DIST, "assets", os.path.basename(full))
+        if not os.path.isfile(full):
+            self._send_headers(404, "text/plain; charset=utf-8")
+            self.wfile.write(b"asset not found")
+            return
+        ctype = "application/javascript" if full.endswith(".js") else \
+                "text/css" if full.endswith(".css") else \
+                "image/svg+xml" if full.endswith(".svg") else "application/octet-stream"
+        with open(full, "rb") as f:
+            body = f.read()
+        self._send_headers(200, ctype + "; charset=utf-8", {"Cache-Control": "max-age=31536000"})
         self.wfile.write(body)
 
     def do_POST(self):

@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-term-bg text-term-text font-sans antialiased;
+    margin: 0;
+  }
+  /* terminal-style thin scrollbars */
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { @apply bg-term-border rounded; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+
+@layer utilities {
+  .num { @apply font-mono tabular-nums; }   /* aligned financial numerals */
+}
+
+/* Markdown rendering for assistant answers (financial-terminal styling). */
+.prose-term h1, .prose-term h2, .prose-term h3 { @apply font-semibold text-term-text mt-4 mb-1.5 leading-tight; }
+.prose-term h1 { @apply text-xl; }
+.prose-term h2 { @apply text-lg; }
+.prose-term h3 { @apply text-base; }
+.prose-term p { @apply my-2; }
+.prose-term ul { @apply list-disc pl-5 my-2; }
+.prose-term ol { @apply list-decimal pl-5 my-2; }
+.prose-term li { @apply my-0.5; }
+.prose-term strong { @apply text-white font-semibold; }
+.prose-term a { @apply text-term-accent underline; }
+.prose-term code { @apply bg-term-panel2 px-1.5 py-0.5 rounded text-[13px] font-mono; }
+.prose-term pre { @apply bg-term-panel2 p-3 rounded-lg overflow-x-auto my-2; }
+.prose-term pre code { @apply bg-transparent p-0; }
+.prose-term table { @apply border-collapse my-3 w-full text-sm; }
+.prose-term th, .prose-term td { @apply border border-term-border px-2.5 py-1.5 text-left num; }
+.prose-term th { @apply bg-term-panel2 font-semibold; }
+.prose-term blockquote { @apply border-l-2 border-term-border pl-3 text-term-muted my-2; }
