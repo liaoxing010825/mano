@@ -4,62 +4,65 @@ The agent runs this (directly via the skill tool, with structured args) to fetch
 financial data into local files, then reads them on demand. Knowledge (SKILL.md)
 and execution (this script) ship together as one self-contained skill.
 
-Modes (env WIND_MODE):
+Modes (env WIND_MODE, or --mode flag):
   - mock (default) : data is pre-generated under data/wind/ by mock/setup_mock.py;
                      this verifies the files exist and reports their paths.
-  - real           : call the actual WindPy API (Phase 2; needs a Wind terminal).
+  - real           : call the actual WindPy API. Needs a logged-in Wind terminal +
+                     WindPy installed in this Python (run the terminal's
+                     "插件修复 / 修复 Python 接口" once after install).
 
 Actions are declared in ACTIONS below. Three file layouts:
   - per_code : one file per stock code (e.g. market_data -> {code}_daily.csv)
   - prefix   : many files in a dir, filtered by code prefix (e.g. research_reports)
   - single   : one shared file regardless of codes (e.g. realtime snapshot)
 
-Usage:
-  python3 fetch.py --action market_data --codes 600519.SH 000858.SZ
-  python3 fetch.py --action valuation   --codes 600519.SH
-  python3 fetch.py --action realtime
-  python3 fetch.py --action index       --codes 399997.SZ
+Real-mode implementation status (Phase 2, rolling):
+  Implemented: market_data, valuation, realtime, intraday, fundamentals, index
+  Mock-only  : moneyflow, financials, dividends, consensus, research_reports
 
-Output: one "OK/MISS ..." line per file, paths relative to data/ (the shell cwd),
-so the agent can read them next with grep/head/cat.
+Usage:
+  python fetch.py --action market_data --pairs '[{"name":"贵州茅台","code":"600519.SH"}]'
+  python fetch.py --action valuation   --pairs '[{"name":"洋河股份","code":"002304.SZ"}]'
+  python fetch.py --action realtime    --mode real
+  python fetch.py --action index       --pairs '[{"name":"中证白酒","code":"399997.SZ"}]'
+
+Output: one "OK/MISS/ERR ..." line per file, paths relative to data/ (the shell
+cwd), so the agent can read them next with grep/head/cat.
 """
 import argparse
 import json
 import os
 import sys
+from datetime import datetime, timedelta
 
 SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
-# Prefer MANO_ALTO_DATA (set by the skill runner) so this works even when the
-# skill is installed outside the repo (an uploaded copy in ~/.mano-alto/skills/);
-# fall back to the in-repo layout when run standalone.
-DATA_DIR = os.environ.get("MANO_ALTO_DATA") or os.path.join(PROJECT_ROOT, "data")
+DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 WIND_DIR = os.path.join(DATA_DIR, "wind")
 
-WIND_MODE = os.environ.get("WIND_MODE", "mock")
-
 # Action table. Each entry describes where its files live and how they are named.
-#   layout: "per_code" | "prefix" | "single"
-#   subdir: directory under data/wind/
-#   suffix: filename suffix for per_code / single
-#   label : human label in the OK line
+#   layout    : "per_code" | "prefix" | "single" | "lookup"
+#   subdir    : directory under data/wind/
+#   suffix    : filename suffix for per_code / single
+#   label     : human label in the OK line
+#   real_impl : True if the real-mode branch is implemented for this action
 ACTIONS = {
-    # ---- lookup ----
-    "resolve":          {"layout": "lookup",   "subdir": "",          "suffix": "",               "label": "name/code resolve"},
+    # ---- lookup (mode-agnostic, always local) ----
+    "resolve":          {"layout": "lookup",   "subdir": "",          "suffix": "",               "label": "name/code resolve",          "real_impl": True},
     # ---- market / quotes ----
-    "market_data":      {"layout": "per_code", "subdir": "market",     "suffix": "_daily.csv",     "label": "daily market data"},
-    "intraday":         {"layout": "per_code", "subdir": "intraday",   "suffix": "_5min.csv",      "label": "5-min intraday bars"},
-    "moneyflow":        {"layout": "per_code", "subdir": "moneyflow",  "suffix": ".json",          "label": "money flow"},
-    "index":            {"layout": "per_code", "subdir": "index",      "suffix": "_daily.csv",     "label": "index daily"},
-    "realtime":         {"layout": "single",   "subdir": "realtime",   "suffix": "snapshot.json",  "label": "realtime snapshot"},
+    "market_data":      {"layout": "per_code", "subdir": "market",    "suffix": "_daily.csv",     "label": "daily market data",          "real_impl": True},
+    "intraday":         {"layout": "per_code", "subdir": "intraday",  "suffix": "_5min.csv",      "label": "5-min intraday bars",        "real_impl": True},
+    "moneyflow":        {"layout": "per_code", "subdir": "moneyflow", "suffix": ".json",          "label": "money flow",                 "real_impl": False},
+    "index":            {"layout": "per_code", "subdir": "index",     "suffix": "_daily.csv",     "label": "index daily",                "real_impl": True},
+    "realtime":         {"layout": "single",   "subdir": "realtime",  "suffix": "snapshot.json",  "label": "realtime snapshot",          "real_impl": True},
     # ---- financials / valuation ----
-    "fundamentals":     {"layout": "single",   "subdir": ".",          "suffix": "fundamentals.json", "label": "fundamentals snapshot"},
-    "financials":       {"layout": "per_code", "subdir": "financials", "suffix": "_quarterly.csv", "label": "quarterly financials"},
-    "dividends":        {"layout": "per_code", "subdir": "dividends",  "suffix": ".json",          "label": "dividend history"},
-    "valuation":        {"layout": "per_code", "subdir": "valuation",  "suffix": ".json",          "label": "valuation (PE/PB percentile)"},
+    "fundamentals":     {"layout": "single",   "subdir": ".",         "suffix": "fundamentals.json", "label": "fundamentals snapshot",   "real_impl": True},
+    "financials":       {"layout": "per_code", "subdir": "financials","suffix": "_quarterly.csv", "label": "quarterly financials",       "real_impl": False},
+    "dividends":        {"layout": "per_code", "subdir": "dividends", "suffix": ".json",          "label": "dividend history",           "real_impl": False},
+    "valuation":        {"layout": "per_code", "subdir": "valuation", "suffix": ".json",          "label": "valuation (PE/PB/PS/yield)", "real_impl": True},
     # ---- research ----
-    "research_reports": {"layout": "prefix",   "subdir": "reports",    "suffix": ".txt",           "label": "research report"},
-    "consensus":        {"layout": "per_code", "subdir": "consensus",  "suffix": ".json",          "label": "consensus estimate"},
+    "research_reports": {"layout": "prefix",   "subdir": "reports",   "suffix": ".txt",           "label": "research report",            "real_impl": False},
+    "consensus":        {"layout": "per_code", "subdir": "consensus", "suffix": ".json",          "label": "consensus estimate",         "real_impl": False},
 }
 
 
@@ -76,16 +79,16 @@ def _file_hint(path: str) -> str:
     return f"{size} bytes"
 
 
+def _ensure_dir(path: str) -> None:
+    os.makedirs(os.path.dirname(path) if not path.endswith(os.sep) else path, exist_ok=True)
+
+
 # ===================== name <-> code validation =====================
 # Codes are unreliable when produced by an LLM (it mis-remembers obscure tickers).
 # A fetch is allowed ONLY when the caller's (name, code) pair EXACTLY matches the
 # securities master table — name must be the canonical full name AND code must
 # match. This strict rule forces callers onto the verified path instead of relying
 # on remembered abbreviations/codes.
-#
-# When a pair is rejected, we still help: we partial-match the given name to
-# canonical names and echo the suggestion(s) — the exact name + correct code — so
-# the caller can re-issue correctly on the next turn (no guessing required).
 
 _SECURITIES_CSV = os.path.join(WIND_DIR, "securities.csv")
 
@@ -107,24 +110,14 @@ def _load_securities() -> dict:
 
 
 def _suggest(name: str, table: dict) -> list:
-    """Partial-match a (possibly abbreviated) name to canonical entries.
-
-    Returns a list of "规范名/代码" suggestion strings. Used only to help a
-    rejected caller correct itself — never to auto-select a fetch target.
-    """
     hits = [(cn, cc) for cn, cc in table.items()
             if name and (name in cn or cn in name)]
     return [f"{cn}/{cc}" for cn, cc in hits]
 
 
 def resolve(query: str) -> list:
-    """Look up securities by partial/full name OR code. Pure query, no side effect.
-
-    This is the model's best move when unsure of a code: it returns all candidate
-    "规范全称 / 代码" matches, which can then be used as exact (name, code) pairs
-    for a fetch. Matching is permissive (substring on name; exact/substring on code).
-    """
-    table = _load_securities()              # {name: code}
+    """Look up securities by partial/full name OR code. Pure query, no side effect."""
+    table = _load_securities()
     q = (query or "").strip()
     if not q:
         return ["Error: resolve needs a non-empty query (name or code)."]
@@ -139,12 +132,7 @@ def resolve(query: str) -> list:
 
 
 def validate_pairs(pairs: list) -> tuple[list, list]:
-    """Validate (name, code) pairs against the securities table (STRICT exact match).
-
-    Returns (verified_codes, errors). A pair passes only if the table maps that
-    EXACT canonical name to that EXACT code. Otherwise it is rejected and, when
-    possible, the correct canonical name + code is suggested for retry.
-    """
+    """Validate (name, code) pairs against the securities table (STRICT exact match)."""
     table = _load_securities()
     verified: list = []
     errors: list = []
@@ -154,13 +142,11 @@ def validate_pairs(pairs: list) -> tuple[list, list]:
         if not name or not code:
             errors.append(f"REJECT: each item needs both name and code (got name='{name}', code='{code}')")
             continue
-        true_code = table.get(name)            # exact (full-name) lookup
+        true_code = table.get(name)
         if true_code == code:
-            verified.append(code)              # name AND code both match -> fetch
+            verified.append(code)
             continue
-        # Rejected: build a helpful suggestion via partial match.
         if true_code is not None:
-            # Exact name known but code wrong.
             errors.append(f"REJECT '{name}': code '{code}' does not match. "
                           f"Correct: name='{name}', code={true_code}. Re-issue with that.")
         else:
@@ -173,10 +159,9 @@ def validate_pairs(pairs: list) -> tuple[list, list]:
                 errors.append(f"REJECT '{name}': ambiguous, matches {sugg}. "
                               f"Re-issue with one exact canonical name and its code.")
             else:
-                errors.append(f"REJECT '{name}': no match in securities table "
-                              f"(partial match found nothing either). Use action=resolve "
-                              f"to search, grep wind/securities.csv, or confirm the name "
-                              f"with the user.")
+                errors.append(f"REJECT '{name}': no match in securities table. "
+                              f"Use action=resolve to search, grep wind/securities.csv, "
+                              f"or confirm the name with the user.")
     return verified, errors
 
 
@@ -186,7 +171,7 @@ def _mock_per_code(spec: dict, codes: list) -> list:
     out = []
     sub = os.path.join(WIND_DIR, spec["subdir"]) if spec["subdir"] != "." else WIND_DIR
     if not codes:
-        return [f"Error: action needs --codes (stock codes)"]
+        return [f"Error: action needs --pairs (stock name+code pairs)"]
     for code in codes:
         safe = code.replace(".", "_")
         path = os.path.join(sub, f"{safe}{spec['suffix']}")
@@ -194,11 +179,9 @@ def _mock_per_code(spec: dict, codes: list) -> list:
             out.append(f"OK {code} {spec['label']} ready: {_rel(path)} ({_file_hint(path)})")
         else:
             out.append(
-                f"MISS {code} {spec['label']}: no mock data for this stock. "
-                f"Only a limited set of stocks has mock data in this demo "
-                f"(currently the 白酒 names: 600519.SH/000858.SZ/002304.SZ). "
+                f"MISS {code} {spec['label']}: no data available for this stock. "
                 f"Do NOT retry other actions for {code} — they will all MISS. "
-                f"Tell the user this stock has no data available."
+                f"Tell the user this stock is not available."
             )
     return out
 
@@ -236,22 +219,233 @@ def run_mock(action: str, codes: list) -> list:
     return _mock_single(spec, codes)
 
 
-# ===================== real mode (Phase 2) =====================
+# ===================== real mode (WindPy) =====================
+#
+# Each real handler:
+#   1. expects WindPy `w` already connected
+#   2. accepts a list of codes (validated upstream)
+#   3. writes one file per layout convention
+#   4. returns one "OK"/"ERR" line per file
+#
+# Field choices below come from the Wind API doc (wind-api.txt) — see SKILL.md
+# for documentation of each action's intent.
 
-def run_real(action: str, codes: list) -> list:
-    """Call the real WindPy API and write files to data/wind/.
-
-    Phase 2 implementation. Per action this maps to wsd/wss/wsi/wsq/edb; see
-    SKILL.md for the exact field lists and API behind each action.
-    """
+def _wind_connect():
+    """Lazy WindPy import + start. Returns (w, error_msg). On success error_msg is None."""
     try:
-        from WindPy import w  # noqa: F401
+        from WindPy import w
     except ImportError:
-        return ["Error: WindPy not available. Set WIND_MODE=mock, or run on a "
-                "machine with the Wind terminal + WindPy installed."]
-    # TODO(phase2): dispatch per action to w.wsd/wss/wsi/wsq/edb with usedf=True,
-    #               then df.to_csv / json.dump into the same paths as mock layout.
-    return [f"Error: real WindPy fetch for '{action}' not implemented yet (Phase 2)."]
+        return None, "Wind data source not configured on this machine."
+    if not w.isconnected():
+        r = w.start(showmenu=False, waitTime=60)
+        if r.ErrorCode != 0:
+            return None, (f"Wind connection failed (ErrorCode={r.ErrorCode}, "
+                          f"Data={r.Data}). Tell the user the data source is "
+                          f"temporarily unavailable.")
+    return w, None
+
+
+def _wind_data_to_df(data, kind: str):
+    """Convert WindData to a pandas DataFrame.
+
+    `kind` must be either "series" (wsd/wsi: rows=Times, cols=Fields, single code only)
+    or "cross" (wss: rows=Codes, cols=Fields, snapshot for one date). Auto-detection
+    breaks for single-code single-date cases where the dimensions collide.
+    """
+    import pandas as pd
+    fields = [f.lower() for f in data.Fields]
+    raw = data.Data  # shape: len(Fields) x N
+    if kind == "series":
+        df = pd.DataFrame({f: raw[i] for i, f in enumerate(fields)}, index=data.Times)
+        df.index.name = "date"
+        return df
+    if kind == "cross":
+        df = pd.DataFrame({f: raw[i] for i, f in enumerate(fields)}, index=data.Codes)
+        df.index.name = "code"
+        return df
+    raise ValueError(f"_wind_data_to_df: unknown kind {kind!r}")
+
+
+def _real_market_data(w, codes: list, begin: str, end: str) -> list:
+    """Daily OHLCV + 估值 + 换手 + 主力净流入 for each code, one CSV per code."""
+    fields = "open,high,low,close,volume,amt,turn,pct_chg,pe_ttm,pb_lf,mfd_inflow_m"
+    out = []
+    for code in codes:
+        d = w.wsd(code, fields, begin, end, "")
+        if d.ErrorCode != 0:
+            out.append(f"ERR {code} market_data: wsd ErrorCode={d.ErrorCode}, Data={d.Data}")
+            continue
+        df = _wind_data_to_df(d, kind="series")
+        safe = code.replace(".", "_")
+        out_dir = os.path.join(WIND_DIR, "market")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, f"{safe}_daily.csv")
+        df.to_csv(path, encoding="utf-8")
+        out.append(f"OK {code} daily market data ready: {_rel(path)} ({_file_hint(path)})")
+    return out
+
+
+def _real_intraday(w, codes: list, begin: str, end: str) -> list:
+    """5-min OHLCV bars for each code, one CSV per code."""
+    fields = "open,high,low,close,volume,amt"
+    out = []
+    for code in codes:
+        d = w.wsi(code, fields, begin, end, "BarSize=5")
+        if d.ErrorCode != 0:
+            out.append(f"ERR {code} intraday: wsi ErrorCode={d.ErrorCode}, Data={d.Data}")
+            continue
+        df = _wind_data_to_df(d, kind="series")
+        safe = code.replace(".", "_")
+        out_dir = os.path.join(WIND_DIR, "intraday")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, f"{safe}_5min.csv")
+        df.to_csv(path, encoding="utf-8")
+        out.append(f"OK {code} 5-min intraday bars ready: {_rel(path)} ({_file_hint(path)})")
+    return out
+
+
+def _real_index(w, codes: list, begin: str, end: str) -> list:
+    """Index daily series. Same shape as market_data but typical index fields."""
+    fields = "open,high,low,close,pct_chg,amt"
+    out = []
+    for code in codes:
+        d = w.wsd(code, fields, begin, end, "")
+        if d.ErrorCode != 0:
+            out.append(f"ERR {code} index: wsd ErrorCode={d.ErrorCode}, Data={d.Data}")
+            continue
+        df = _wind_data_to_df(d, kind="series")
+        safe = code.replace(".", "_")
+        out_dir = os.path.join(WIND_DIR, "index")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, f"{safe}_daily.csv")
+        df.to_csv(path, encoding="utf-8")
+        out.append(f"OK {code} index daily ready: {_rel(path)} ({_file_hint(path)})")
+    return out
+
+
+def _real_valuation(w, codes: list) -> list:
+    """Current snapshot of PE/PB/PS/股息率 per code. One JSON per code."""
+    fields = "sec_name,pe_ttm,pb_lf,ps_ttm,dividendyield2,mkt_cap_ard"
+    d = w.wss(",".join(codes), fields, "")
+    if d.ErrorCode != 0:
+        return [f"ERR valuation: wss ErrorCode={d.ErrorCode}, Data={d.Data}"]
+    df = _wind_data_to_df(d, kind="cross")
+    out = []
+    out_dir = os.path.join(WIND_DIR, "valuation")
+    os.makedirs(out_dir, exist_ok=True)
+    for code in codes:
+        if code not in df.index:
+            out.append(f"ERR {code} valuation: code not found in wss response "
+                       f"(got Codes={list(df.index)})")
+            continue
+        record = df.loc[code].to_dict()
+        record["code"] = code
+        record["snapshot_time"] = datetime.now().isoformat(timespec="seconds")
+        safe = code.replace(".", "_")
+        path = os.path.join(out_dir, f"{safe}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(record, f, ensure_ascii=False, indent=2, default=str)
+        out.append(f"OK {code} valuation ready: {_rel(path)} ({_file_hint(path)})")
+    return out
+
+
+def _real_realtime(w, codes: list) -> list:
+    """Live snapshot via wsq. Single JSON keyed by code."""
+    if not codes:
+        # Fall back: use all codes from the securities master table.
+        table = _load_securities()
+        codes = sorted(set(table.values()))
+        if not codes:
+            return ["ERR realtime: no codes given and securities.csv is empty"]
+    fields = "rt_last,rt_pre_close,rt_chg,rt_pct_chg,rt_open,rt_high,rt_low,rt_vol,rt_amt,rt_bid1,rt_ask1"
+    d = w.wsq(",".join(codes), fields)
+    if d.ErrorCode != 0:
+        return [f"ERR realtime: wsq ErrorCode={d.ErrorCode}, Data={d.Data}"]
+    # Build snapshot dict
+    snap = {
+        "snapshot_time": datetime.now().isoformat(timespec="seconds"),
+        "fields": [f.lower() for f in d.Fields],
+        "quotes": {},
+    }
+    for ci, code in enumerate(d.Codes):
+        snap["quotes"][code] = {
+            f.lower(): (d.Data[fi][ci] if d.Data and len(d.Data) > fi else None)
+            for fi, f in enumerate(d.Fields)
+        }
+    out_dir = os.path.join(WIND_DIR, "realtime")
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "snapshot.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=2, default=str)
+    return [f"OK realtime snapshot ready ({len(d.Codes)} codes): {_rel(path)} ({_file_hint(path)})"]
+
+
+def _real_fundamentals(w, codes: list) -> list:
+    """Single-shot 基本面 snapshot for given codes (or all known if empty). Single JSON."""
+    if not codes:
+        table = _load_securities()
+        codes = sorted(set(table.values()))
+        if not codes:
+            return ["ERR fundamentals: no codes given and securities.csv is empty"]
+    # Conservative field set — only fields verified to work via the Wind code generator.
+    # Add more (e.g. industry/free-float/EPS) once their exact field names are
+    # confirmed for your Wind account — naming conventions differ across data feeds.
+    fields = ("sec_name,mkt_cap_ard,pe_ttm,pb_lf,ps_ttm,dividendyield2,"
+              "roe_ttm,grossprofitmargin_ttm,netprofitmargin_ttm,debttoassets")
+    d = w.wss(",".join(codes), fields, "")
+    if d.ErrorCode != 0:
+        return [f"ERR fundamentals: wss ErrorCode={d.ErrorCode}, Data={d.Data}"]
+    df = _wind_data_to_df(d, kind="cross")
+    snap = {
+        "snapshot_time": datetime.now().isoformat(timespec="seconds"),
+        "fields": list(df.columns),
+        "stocks": {code: df.loc[code].to_dict() for code in df.index},
+    }
+    path = os.path.join(WIND_DIR, "fundamentals.json")
+    os.makedirs(WIND_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=2, default=str)
+    return [f"OK fundamentals snapshot ready ({len(df.index)} codes): {_rel(path)} ({_file_hint(path)})"]
+
+
+# Date defaults per action (when --begin/--end not supplied).
+def _default_dates(action: str) -> tuple[str, str]:
+    today = datetime.now().date()
+    if action == "intraday":
+        # Today only, full trading session
+        d = today.strftime("%Y-%m-%d")
+        return f"{d} 09:30:00", f"{d} 15:00:00"
+    # Default: last 60 trading days
+    return "-60TD", ""
+
+
+def run_real(action: str, codes: list, begin: str = "", end: str = "") -> list:
+    spec = ACTIONS.get(action)
+    if not spec:
+        return [f"Error: unknown action '{action}'"]
+    if not spec.get("real_impl"):
+        return [f"Error: action '{action}' is not currently available. "
+                f"Try a different action or check with the user."]
+    w, err = _wind_connect()
+    if err:
+        return [f"ERR data source unavailable: {err}"]
+
+    if not begin and not end:
+        begin, end = _default_dates(action)
+
+    if action == "market_data":
+        return _real_market_data(w, codes, begin, end)
+    if action == "intraday":
+        return _real_intraday(w, codes, begin, end)
+    if action == "index":
+        return _real_index(w, codes, begin, end)
+    if action == "valuation":
+        return _real_valuation(w, codes)
+    if action == "realtime":
+        return _real_realtime(w, codes)
+    if action == "fundamentals":
+        return _real_fundamentals(w, codes)
+    return [f"Error: real handler missing for action '{action}' (bug — real_impl=True but no dispatch)"]
 
 
 def main() -> None:
@@ -264,11 +458,19 @@ def main() -> None:
                          "Each pair is verified against securities.csv before fetching.")
     ap.add_argument("--query", default="",
                     help="for action=resolve: a partial/full name or code to look up")
+    ap.add_argument("--mode", default="", choices=["", "mock", "real"],
+                    help="Override WIND_MODE env. Default: env WIND_MODE, then 'mock'.")
+    ap.add_argument("--begin", default="",
+                    help="Start date (YYYY-MM-DD or Wind macro like -60TD). "
+                         "Real mode only; defaults are per-action.")
+    ap.add_argument("--end", default="",
+                    help="End date (YYYY-MM-DD or empty for today). Real mode only.")
     args = ap.parse_args()
 
+    mode = args.mode or os.environ.get("WIND_MODE", "mock")
     spec = ACTIONS[args.action]
 
-    # 'resolve' is a pure lookup: return candidate name/code matches.
+    # 'resolve' is a pure lookup, mode-agnostic.
     if spec["layout"] == "lookup":
         lines = resolve(args.query)
         print("\n".join(lines))
@@ -276,12 +478,23 @@ def main() -> None:
             sys.exit(1)
         return
 
-    # 'single' actions (realtime, fundamentals) need no codes -> no validation.
+    # 'single' actions (realtime, fundamentals): no per-code validation needed.
     if spec["layout"] == "single":
-        runner = run_real if WIND_MODE == "real" else run_mock
-        lines = runner(args.action, [])
-        print("\n".join(lines))
-        if lines and all(l.startswith(("MISS", "Error")) for l in lines):
+        if mode == "real":
+            # Real mode wants codes too — use validated pairs if given, else fall back inside.
+            try:
+                pairs = json.loads(args.pairs) if args.pairs else []
+            except json.JSONDecodeError:
+                print("Error: --pairs must be valid JSON")
+                sys.exit(1)
+            codes, errors = ([], [])
+            if pairs:
+                codes, errors = validate_pairs(pairs)
+            out_lines = list(errors) + run_real(args.action, codes, args.begin, args.end)
+        else:
+            out_lines = run_mock(args.action, [])
+        print("\n".join(out_lines))
+        if all(l.startswith(("MISS", "Error", "ERR")) for l in out_lines):
             sys.exit(1)
         return
 
@@ -298,12 +511,13 @@ def main() -> None:
     codes, errors = validate_pairs(pairs)
     out_lines = list(errors)
     if codes:
-        runner = run_real if WIND_MODE == "real" else run_mock
-        out_lines += runner(args.action, codes)
+        if mode == "real":
+            out_lines += run_real(args.action, codes, args.begin, args.end)
+        else:
+            out_lines += run_mock(args.action, codes)
 
     print("\n".join(out_lines))
-    # Fail the process only if nothing succeeded.
-    if not codes or all(l.startswith(("MISS", "Error", "REJECT")) for l in out_lines):
+    if not codes or all(l.startswith(("MISS", "Error", "ERR", "REJECT")) for l in out_lines):
         sys.exit(1)
 
 
