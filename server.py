@@ -193,6 +193,60 @@ class Handler(BaseHTTPRequestHandler):
                          "skills": skills_pkg.get_skill_names()},
                         status=200 if ok else 400)
 
+    def _handle_voice_transcribe(self):
+        """Forward recorded audio to the ASR daemon and return {text}.
+
+        Body = raw audio bytes (the browser sends webm/opus from MediaRecorder).
+        The daemon (asr/asr_daemon.py, torch venv) does the funasr transcription.
+        """
+        import urllib.error
+        import urllib.request
+        import config
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            audio = self.rfile.read(length)
+        except (ValueError, OSError) as e:
+            self._send_json({"ok": False, "error": f"bad audio: {e}"}, status=400)
+            return
+        if not audio:
+            self._send_json({"ok": False, "error": "empty audio"}, status=400)
+            return
+
+        # Pass the recorder's container ext through to the daemon (default webm).
+        ext = (parse_qs(urlparse(self.path).query).get("ext") or ["webm"])[0]
+        url = f"{config.ASR_DAEMON_URL}/transcribe?ext={ext}"
+        req = urllib.request.Request(url, data=audio,
+                                     headers={"Content-Type": "application/octet-stream"})
+        try:
+            with urllib.request.urlopen(req, timeout=config.ASR_TIMEOUT) as resp:
+                out = json.loads(resp.read())
+            self._send_json({"ok": True, "text": out.get("text", "")})
+        except urllib.error.URLError as e:
+            self._send_json({"ok": False,
+                             "error": f"ASR daemon unreachable at {config.ASR_DAEMON_URL} "
+                                      f"({e}). Start it: python asr/asr_daemon.py (torch venv)."},
+                            status=503)
+        except Exception as e:  # noqa: BLE001
+            self._send_json({"ok": False, "error": f"transcription failed: {e}"}, status=500)
+
+    def _handle_session_delete(self):
+        """Delete a session (file + in-memory). Body JSON: {session_id}."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"ok": False, "error": "bad request"}, status=400)
+            return
+        sid = (payload.get("session_id") or "").strip()
+        if not sid:
+            self._send_json({"ok": False, "error": "missing session_id"}, status=400)
+            return
+        with _SESSIONS_LOCK:
+            _SESSIONS.pop(sid, None)   # evict from memory if loaded
+        removed = store.delete_session(sid)
+        self._send_json({"ok": removed, "session_id": sid})
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
@@ -232,6 +286,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/skills/delete":
             self._handle_skill_delete()
+            return
+        if path == "/api/voice/transcribe":
+            self._handle_voice_transcribe()
+            return
+        if path == "/api/session/delete":
+            self._handle_session_delete()
             return
         if path != "/api/chat":
             self._send_headers(404, "text/plain; charset=utf-8")

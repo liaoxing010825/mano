@@ -147,3 +147,10 @@ KRONOS_RUNS = int(os.environ.get("KRONOS_RUNS", "3"))          # sampling runs f
 KRONOS_LOOKBACK_MAX = int(os.environ.get("KRONOS_LOOKBACK_MAX", "512"))
 KRONOS_TIMEOUT = int(os.environ.get("KRONOS_TIMEOUT", "180"))  # subprocess timeout (s)
 
+# ========== ASR (voice input) ==========
+# Speech-to-text runs in a preloaded daemon (asr/asr_daemon.py) on the torch venv,
+# since the agent process has no torch/funasr. The web server forwards recorded
+# audio to it. Start the daemon with the venv python; see asr/asr_daemon.py.
+ASR_DAEMON_URL = os.environ.get("ASR_DAEMON_URL", "http://127.0.0.1:8799")
+ASR_TIMEOUT = int(os.environ.get("ASR_TIMEOUT", "60"))   # forward request timeout (s)
+

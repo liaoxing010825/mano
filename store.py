@@ -26,7 +26,12 @@ import os
 import threading
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SESSIONS_DIR = os.path.join(BASE_DIR, "data", "sessions")
+# Sessions live in a user-level dir (like ~/.mano-alto/skills/), so they survive
+# across checkouts and aren't tied to the project tree. Override with MANO_ALTO_SESSIONS.
+SESSIONS_DIR = os.environ.get(
+    "MANO_ALTO_SESSIONS",
+    os.path.join(os.path.expanduser("~"), ".mano-alto", "sessions"),
+)
 
 # Guards the directory listing / per-file writes at the process level.
 _IO_LOCK = threading.Lock()
@@ -42,6 +47,16 @@ def _ensure_dir() -> None:
 
 def session_path(session_id: str) -> str:
     return os.path.join(SESSIONS_DIR, f"{session_id}.json")
+
+
+def delete_session(session_id: str) -> bool:
+    """Delete a session's file. Returns True if it existed and was removed."""
+    path = session_path(session_id)
+    with _IO_LOCK:
+        if os.path.isfile(path):
+            os.remove(path)
+            return True
+    return False
 
 
 def load_session(session_id: str) -> dict | None:
