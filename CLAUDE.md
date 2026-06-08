@@ -98,6 +98,17 @@ mano-alto/
   或 `skill(name)` 读正文。加 skill = 建一个 `SKILL.md`（+可选脚本），自动被发现。
 - 经验法则：**加确定性能力 → 写 tool；加「怎么做某事」的知识（可带脚本）→ 写 skill。**
 
+### Skill 广场（启用/停用开关）
+
+网页版「Skill 广场」弹窗以卡片网格列出全部 skill，每张卡有一个**全局启用/停用开关**：
+- **停用 = 不注入**：`skills.get_roster()` 只输出 enabled 的 skill；停用的 skill 不进 system prompt 的
+  Skills 段（全停用时自动走 `prompts.py` 的无-skills 变体）。dispatch 本身不拦截——开关只控制"对模型可见"。
+- **持久化**：状态写 `~/.mano-alto/skills_enabled.json`（`{name: bool}`，缺省视为启用，含 builtin），跨重启保留。
+- **生效时机**：system prompt 在 `Conversation.__init__` 固化，故开关**仅对新会话生效**（旧会话沿用创建时的注入）。
+- 后端：`registry.set_enabled/is_enabled` + `GET /api/skills`(带 enabled) + `POST /api/skills/toggle`。
+  前端：`web-react/src/components/SkillModal.tsx`（卡片+开关）+ `api.ts` 的 `toggleSkill`。改前端后需 `npm run build`。
+
+
 ### wind skill 取数流程（自包含）
 
 ```

@@ -15,9 +15,11 @@ from skills.registry import (  # noqa: F401
     get_skill_names,
     has_executable,
     has_skill,
+    is_enabled,
     list_skills,
     rescan,
     run_executable,
+    set_enabled,
 )
 
 __all__ = [
@@ -30,7 +32,9 @@ __all__ = [
     "get_skill_names",
     "has_executable",
     "has_skill",
+    "is_enabled",
     "list_skills",
     "rescan",
     "run_executable",
+    "set_enabled",
 ]

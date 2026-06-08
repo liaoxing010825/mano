@@ -27,12 +27,33 @@ SKILLS_DIR = os.path.dirname(os.path.abspath(__file__))
 # User-installed skills (uploaded via the web UI) live outside the repo so they
 # are not version-controlled and survive across checkouts.
 USER_SKILLS_DIR = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills")
+# Per-skill enabled state (the "skill marketplace" toggles). A global on/off map
+# shared across sessions and surviving restarts. Absent key => enabled (so new /
+# built-in skills default ON). Only DISABLED skills need an explicit entry.
+_ENABLED_FILE = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills_enabled.json")
 
 # Timeout for a skill's executable (seconds).
 _EXEC_TIMEOUT = 60
 
-# name -> {"description", "when_to_use", "path", "executable", "actions", "source"}
+# name -> {"description", "when_to_use", "path", "executable", "actions", "source", "enabled"}
 _REGISTRY: dict[str, dict] = {}
+
+
+def _load_enabled() -> dict:
+    """Load the {name: bool} enabled map. Missing/corrupt file -> empty (all on)."""
+    try:
+        with open(_ENABLED_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_enabled(enabled: dict) -> None:
+    """Persist the {name: bool} enabled map (best-effort, creates parent dir)."""
+    os.makedirs(os.path.dirname(_ENABLED_FILE), exist_ok=True)
+    with open(_ENABLED_FILE, "w", encoding="utf-8") as f:
+        json.dump(enabled, f, ensure_ascii=False, indent=2)
 
 
 def _parse_frontmatter(text: str) -> tuple[dict, str]:
@@ -59,7 +80,7 @@ def _parse_frontmatter(text: str) -> tuple[dict, str]:
     return fm, body
 
 
-def _scan_dir(base: str, source: str) -> None:
+def _scan_dir(base: str, source: str, enabled: dict) -> None:
     """Register every <base>/<entry>/SKILL.md. Skips a skill whose name is already
     registered (built-in scanned first, so it wins on clash — protects core skills
     like wind from being shadowed by an upload)."""
@@ -85,14 +106,16 @@ def _scan_dir(base: str, source: str) -> None:
             "executable": exe_path,
             "actions": actions,
             "source": source,
+            "enabled": enabled.get(name, True),  # absent => on
         }
 
 
 def _scan() -> None:
     """Discover skills from the built-in dir, then the user dir."""
     _REGISTRY.clear()
-    _scan_dir(SKILLS_DIR, "builtin")        # built-in first -> wins on name clash
-    _scan_dir(USER_SKILLS_DIR, "user")
+    enabled = _load_enabled()
+    _scan_dir(SKILLS_DIR, "builtin", enabled)   # built-in first -> wins on name clash
+    _scan_dir(USER_SKILLS_DIR, "user", enabled)
 
 
 def rescan() -> None:
@@ -114,8 +137,28 @@ def delete_user_skill(name: str) -> tuple[bool, str]:
     if not os.path.isdir(target):
         return False, f"user skill '{name}' not found"
     shutil.rmtree(target)
+    # Drop any stale enabled entry so a future skill reusing the name defaults on.
+    enabled = _load_enabled()
+    if name in enabled:
+        del enabled[name]
+        _save_enabled(enabled)
     _scan()
     return True, f"deleted '{name}'"
+
+
+def is_enabled(name: str) -> bool:
+    return _REGISTRY.get(name, {}).get("enabled", True)
+
+
+def set_enabled(name: str, value: bool) -> tuple[bool, str]:
+    """Toggle a skill on/off globally and persist it. Returns (ok, message)."""
+    if name not in _REGISTRY:
+        return False, f"skill '{name}' not found"
+    enabled = _load_enabled()
+    enabled[name] = bool(value)
+    _save_enabled(enabled)
+    _REGISTRY[name]["enabled"] = bool(value)
+    return True, f"{'enabled' if value else 'disabled'} '{name}'"
 
 
 def get_skill_names() -> list[str]:
@@ -123,10 +166,11 @@ def get_skill_names() -> list[str]:
 
 
 def list_skills() -> list[dict]:
-    """Summaries for the UI: name, description, source, runnable."""
+    """Summaries for the UI: name, description, source, runnable, enabled."""
     return [
         {"name": n, "description": m["description"], "source": m.get("source", "builtin"),
-         "runnable": bool(m.get("executable")), "actions": m.get("actions", [])}
+         "runnable": bool(m.get("executable")), "actions": m.get("actions", []),
+         "enabled": m.get("enabled", True)}
         for n, m in _REGISTRY.items()
     ]
 
@@ -138,10 +182,14 @@ def has_skill(name: str) -> bool:
 def get_roster() -> str:
     """One-line-per-skill roster for the system prompt (names + descriptions only).
 
-    Returns empty string when no skills exist, so the prompt can omit the section.
+    Only ENABLED skills are listed — this is the injection gate behind the
+    marketplace toggles. Returns empty string when none are enabled, so the
+    prompt can omit the section entirely.
     """
     lines = []
     for name, meta in _REGISTRY.items():
+        if not meta.get("enabled", True):
+            continue
         desc = meta["description"]
         if meta["when_to_use"]:
             desc = f"{desc} (use when: {meta['when_to_use']})"

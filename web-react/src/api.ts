@@ -46,6 +46,7 @@ export interface SkillSummary {
   source: "builtin" | "user";
   runnable: boolean;
   actions: string[];
+  enabled: boolean;
 }
 
 // SSE event union streamed from POST /api/chat.
@@ -101,6 +102,18 @@ export async function deleteSkill(name: string): Promise<{ ok: boolean; message?
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
+  });
+  return r.json();
+}
+
+export async function toggleSkill(
+  name: string,
+  enabled: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  const r = await fetch("/api/skills/toggle", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, enabled }),
   });
   return r.json();
 }

@@ -194,6 +194,28 @@ class Handler(BaseHTTPRequestHandler):
                          "skills": skills_pkg.get_skill_names()},
                         status=200 if ok else 400)
 
+    def _handle_skill_toggle(self):
+        """Enable/disable a skill globally. Body JSON: {name, enabled}.
+
+        The toggle gates whether the skill is injected into a new session's
+        system prompt; it is persisted so it survives restarts. Existing sessions
+        keep their prompt — the change applies to sessions created afterwards.
+        """
+        import skills as skills_pkg
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"ok": False, "error": "bad request"}, status=400)
+            return
+        name = (payload.get("name") or "").strip()
+        if not name:
+            self._send_json({"ok": False, "error": "missing name"}, status=400)
+            return
+        enabled = bool(payload.get("enabled", True))
+        ok, msg = skills_pkg.set_enabled(name, enabled)
+        self._send_json({"ok": ok, "message": msg}, status=200 if ok else 400)
+
     def _handle_voice_transcribe(self):
         """Forward recorded audio to the ASR daemon and return {text}.
 
@@ -315,6 +337,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/skills/delete":
             self._handle_skill_delete()
+            return
+
+        if path == "/api/skills/toggle":
+            self._handle_skill_toggle()
             return
         if path == "/api/voice/transcribe":
             self._handle_voice_transcribe()
