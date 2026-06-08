@@ -123,13 +123,14 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 # e.g. wind/market/600519_SH_daily.csv, memory/history.md.
 SHELL_CWD = DATA_DIR
 
-# ========== quant tool (Kronos) ==========
+# ========== kronos skill (quant) ==========
 # mock  = return fixed signals (zero deps; for testing agent orchestration).
 # kronos = run the real Kronos model via a subprocess in a torch-enabled venv.
 QUANT_MODE = os.environ.get("QUANT_MODE", "mock")
 
 # Kronos lives in its own torch venv; the agent process has no torch, so the
-# quant tool shells out to KRONOS_PYTHON running tools/kronos_runner.py.
+# kronos skill (skills/kronos/scripts/predict.py) shells out to KRONOS_PYTHON
+# running skills/kronos/scripts/_kronos_runner.py.
 KRONOS_PYTHON = os.environ.get(
     "KRONOS_PYTHON", "/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python"
 )

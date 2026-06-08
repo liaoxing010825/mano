@@ -6,7 +6,7 @@ import {
   toggleSkill,
   type SkillSummary,
 } from "../api";
-import { IconClose, IconTrash } from "../icons";
+import { IconClose, IconTrash, IconUpload } from "../icons";
 
 function fileToB64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -91,7 +91,7 @@ export default function SkillModal({ onClose }: { onClose: () => void }) {
       className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="bg-term-panel border border-term-border rounded-2xl w-[760px] max-w-[94vw] max-h-[82vh] flex flex-col">
+      <div className="relative bg-term-panel border border-term-border rounded-2xl w-[760px] max-w-[94vw] max-h-[82vh] flex flex-col">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-term-border">
           <div>
             <span className="font-semibold">Skill 广场</span>
@@ -103,11 +103,7 @@ export default function SkillModal({ onClose }: { onClose: () => void }) {
             <IconClose className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-4 overflow-y-auto">
-          <label className="block w-full text-center bg-term-accent/15 text-term-accent border border-term-accent/30 rounded-lg py-2 text-sm font-medium cursor-pointer hover:bg-term-accent/25 mb-4">
-            + 上传 Skill（.md / .zip）
-            <input type="file" accept=".md,.zip" className="hidden" onChange={onUpload} />
-          </label>
+        <div className="p-4 pb-20 overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {skills.map((s) => (
               <div
@@ -155,6 +151,16 @@ export default function SkillModal({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         </div>
+
+        {/* Floating upload button — bottom-right of the modal. */}
+        <label
+          title="支持单个 SKILL.md 或打包的 .zip"
+          className="group absolute right-5 bottom-5 flex items-center gap-2 rounded-full bg-term-accent text-white shadow-lg shadow-black/30 cursor-pointer h-11 px-4 hover:brightness-110 transition"
+        >
+          <IconUpload className="w-[18px] h-[18px] shrink-0" />
+          <span className="text-[13px] font-medium whitespace-nowrap">上传 Skill</span>
+          <input type="file" accept=".md,.zip" className="hidden" onChange={onUpload} />
+        </label>
       </div>
     </div>
   );

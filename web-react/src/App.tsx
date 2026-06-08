@@ -5,6 +5,7 @@ import Sidebar from "./components/Sidebar";
 import Composer from "./components/Composer";
 import ToolSteps from "./components/ToolSteps";
 import SkillModal from "./components/SkillModal";
+import { IconGrid } from "./icons";
 import {
   listSessions,
   getSession,
@@ -168,10 +169,9 @@ export default function App() {
         onOpen={openSession}
         onNew={newChat}
         onDelete={onDeleteSession}
-        onManageSkills={() => setShowSkills(true)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 relative">
         <div ref={chatRef} className="flex-1 overflow-y-auto px-5 py-6">
           <div className="max-w-3xl mx-auto">
             {turns.length === 0 && (
@@ -217,6 +217,17 @@ export default function App() {
         <div className="border-t border-term-border">
           <Composer busy={busy} onSend={send} onStop={stop} />
         </div>
+
+        {/* Floating Skill marketplace button — bottom-right, above the composer. */}
+        <button
+          onClick={() => setShowSkills(true)}
+          className="group absolute right-5 bottom-28 z-10 flex items-center gap-2 rounded-full bg-term-panel2 border border-term-border text-term-muted hover:text-term-accent hover:border-term-accent/50 shadow-lg shadow-black/30 transition-all px-3 h-11"
+        >
+          <IconGrid className="w-[18px] h-[18px] shrink-0" />
+          <span className="max-w-0 overflow-hidden whitespace-nowrap text-[13px] font-medium opacity-0 group-hover:max-w-[120px] group-hover:opacity-100 transition-all duration-200">
+            Skill 广场
+          </span>
+        </button>
       </div>
 
       {showSkills && <SkillModal onClose={() => setShowSkills(false)} />}

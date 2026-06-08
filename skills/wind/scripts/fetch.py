@@ -35,9 +35,11 @@ import os
 import sys
 from datetime import datetime, timedelta
 
-SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # skills/wind/
+PROJECT_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))               # repo root
+# Prefer MANO_ALTO_DATA (injected by the skill runner) so this works even when the
+# skill is installed outside the repo; fall back to the repo-relative path.
+DATA_DIR = os.environ.get("MANO_ALTO_DATA") or os.path.join(PROJECT_ROOT, "data")
 WIND_DIR = os.path.join(DATA_DIR, "wind")
 
 # Action table. Each entry describes where its files live and how they are named.
@@ -452,27 +454,33 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Wind data fetcher (skill: wind)")
     ap.add_argument("--action", required=True, choices=list(ACTIONS),
                     help="data type to fetch")
-    ap.add_argument("--pairs", default="",
-                    help='JSON list of {"name","code"} pairs, e.g. '
-                         '[{"name":"贵州茅台","code":"600519.SH"}]. '
-                         "Each pair is verified against securities.csv before fetching.")
-    ap.add_argument("--query", default="",
-                    help="for action=resolve: a partial/full name or code to look up")
-    ap.add_argument("--mode", default="", choices=["", "mock", "real"],
-                    help="Override WIND_MODE env. Default: env WIND_MODE, then 'mock'.")
-    ap.add_argument("--begin", default="",
-                    help="Start date (YYYY-MM-DD or Wind macro like -60TD). "
-                         "Real mode only; defaults are per-action.")
-    ap.add_argument("--end", default="",
-                    help="End date (YYYY-MM-DD or empty for today). Real mode only.")
+    ap.add_argument("--params", default="",
+                    help='JSON object of action arguments. Keys this skill reads: '
+                         '"inputs" (list of {"name","code"} pairs, verified against '
+                         'securities.csv), "query" (for resolve), "begin"/"end" '
+                         '(time range, real mode), "mode" (override mock|real).')
     args = ap.parse_args()
 
-    mode = args.mode or os.environ.get("WIND_MODE", "mock")
+    try:
+        params = json.loads(args.params) if args.params else {}
+    except json.JSONDecodeError:
+        print("Error: --params must be valid JSON")
+        sys.exit(1)
+    if not isinstance(params, dict):
+        print("Error: --params must be a JSON object")
+        sys.exit(1)
+
+    pairs = params.get("inputs") or []
+    query = params.get("query", "") or ""
+    begin = params.get("begin", "") or ""
+    end = params.get("end", "") or ""
+
+    mode = params.get("mode") or os.environ.get("WIND_MODE", "mock")
     spec = ACTIONS[args.action]
 
     # 'resolve' is a pure lookup, mode-agnostic.
     if spec["layout"] == "lookup":
-        lines = resolve(args.query)
+        lines = resolve(query)
         print("\n".join(lines))
         if lines and all(l.startswith(("NO MATCH", "Error")) for l in lines):
             sys.exit(1)
@@ -482,15 +490,10 @@ def main() -> None:
     if spec["layout"] == "single":
         if mode == "real":
             # Real mode wants codes too — use validated pairs if given, else fall back inside.
-            try:
-                pairs = json.loads(args.pairs) if args.pairs else []
-            except json.JSONDecodeError:
-                print("Error: --pairs must be valid JSON")
-                sys.exit(1)
             codes, errors = ([], [])
             if pairs:
                 codes, errors = validate_pairs(pairs)
-            out_lines = list(errors) + run_real(args.action, codes, args.begin, args.end)
+            out_lines = list(errors) + run_real(args.action, codes, begin, end)
         else:
             out_lines = run_mock(args.action, [])
         print("\n".join(out_lines))
@@ -499,20 +502,15 @@ def main() -> None:
         return
 
     # All other actions require verified (name, code) pairs.
-    try:
-        pairs = json.loads(args.pairs) if args.pairs else []
-    except json.JSONDecodeError:
-        print("Error: --pairs must be valid JSON")
-        sys.exit(1)
     if not pairs:
-        print('Error: action needs --pairs, e.g. [{"name":"贵州茅台","code":"600519.SH"}]')
+        print('Error: action needs `inputs`, e.g. {"inputs":[{"name":"贵州茅台","code":"600519.SH"}]}')
         sys.exit(1)
 
     codes, errors = validate_pairs(pairs)
     out_lines = list(errors)
     if codes:
         if mode == "real":
-            out_lines += run_real(args.action, codes, args.begin, args.end)
+            out_lines += run_real(args.action, codes, begin, end)
         else:
             out_lines += run_mock(args.action, codes)
 

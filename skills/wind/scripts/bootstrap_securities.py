@@ -24,11 +24,13 @@ import os
 import sys
 from datetime import datetime
 
-# Default path mirrors fetch.py's _SECURITIES_CSV
-_DEFAULT_OUTPUT = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "data", "wind", "securities.csv",
+# Default path mirrors fetch.py's _SECURITIES_CSV. Prefer MANO_ALTO_DATA when set;
+# else walk up to the repo root (scripts/ -> wind/ -> skills/ -> repo).
+_DATA_DIR = os.environ.get("MANO_ALTO_DATA") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+    "data",
 )
+_DEFAULT_OUTPUT = os.path.join(_DATA_DIR, "wind", "securities.csv")
 
 # Mainstream A-share / HK indices people commonly mention by name.
 # (code, name) — industry deliberately blank for indices.

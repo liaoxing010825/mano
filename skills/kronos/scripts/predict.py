@@ -1,0 +1,229 @@
+"""kronos skill — entry point + predict.
+
+This single script is the skill's `executable`; it dispatches `--action` to
+check / normalize / predict. check and normalize live in sibling modules
+(pure stdlib). predict has two modes (env QUANT_MODE, default mock):
+
+  - mock   : deterministic signal derived from the close column. Zero deps.
+             For testing agent orchestration without model latency.
+  - kronos : shell out to a torch-enabled venv (config.KRONOS_PYTHON) running
+             _kronos_runner.py, which does the real Kronos inference.
+
+predict reads the Kronos STANDARD format (timestamps,open,high,low,close,
+volume[,amount]) — decoupled from Wind. Use `normalize` first on non-standard
+data, or `check` to confirm a file is ready.
+
+Contract (called by the skill runner):
+    python predict.py --action <check|normalize|predict> --params <json>
+params keys:
+    check     : {"path": "..."}
+    normalize : {"path": "...", "mapping": {src: std}?}
+    predict   : {"inputs": [{"code","path"}], "pred_len": int?}
+"""
+import argparse
+import csv
+import json
+import os
+import subprocess
+import sys
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _SCRIPT_DIR)  # so check.py / normalize.py import as siblings
+# Repo root (scripts -> kronos -> skills -> repo) so `import config` works when
+# this runs as a subprocess from any cwd.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_SCRIPT_DIR)))
+if _REPO_ROOT not in sys.path:
+    sys.path.append(_REPO_ROOT)
+
+_RUNNER = os.path.join(_SCRIPT_DIR, "_kronos_runner.py")
+
+
+def _data_dir() -> str:
+    return (os.environ.get("MANO_ALTO_DATA")
+            or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.dirname(os.path.abspath(__file__))))), "data"))
+
+
+def _resolve(path: str) -> str:
+    """A relative path is resolved against the data/ workspace (where files land)."""
+    return path if os.path.isabs(path) else os.path.join(_data_dir(), path)
+
+
+# ---------------------------------------------------------------- mock signals
+
+# Curated fixed signals (matches the spec's quant illustration), keyed by code.
+_MOCK_SIGNALS = {
+    "600519.SH": {"signal": "bullish", "confidence": 0.72,
+                  "factors": "momentum +0.15, value +0.08, quality +0.22, sentiment +0.05"},
+    "000858.SZ": {"signal": "neutral", "confidence": 0.45,
+                  "factors": "momentum -0.12, value +0.18, quality +0.10, sentiment -0.05"},
+    "002304.SZ": {"signal": "bearish", "confidence": 0.61,
+                  "factors": "momentum -0.20, value +0.15, quality -0.08, sentiment -0.25"},
+}
+
+
+def _synth_signal(path: str) -> dict:
+    """Deterministic signal for non-curated stocks, from the close-price trend in
+    the standard CSV. Reads `close` directly — no Wind securities dependency."""
+    closes = []
+    try:
+        with open(_resolve(path), encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    closes.append(float(row["close"]))
+                except (KeyError, ValueError):
+                    pass
+    except OSError:
+        pass
+    chg = (closes[-1] - closes[0]) / closes[0] if len(closes) >= 2 and closes[0] else 0.0
+    if chg > 0.02:
+        sig, conf = "bullish", round(min(0.5 + chg * 4, 0.9), 2)
+    elif chg < -0.02:
+        sig, conf = "bearish", round(min(0.5 + abs(chg) * 4, 0.9), 2)
+    else:
+        sig, conf = "neutral", 0.45
+    mom = round(chg * 2, 2)
+    return {"signal": sig, "confidence": conf,
+            "factors": f"momentum {mom:+.2f}, value +0.05, quality +0.00, sentiment {mom / 2:+.2f}"}
+
+
+def _run_mock(inputs: list) -> str:
+    lines = []
+    for item in inputs:
+        code = item.get("code", "")
+        path = item.get("path", "")
+        if not path:
+            lines.append(f"{code}: no path provided (run normalize/check first)")
+            continue
+        if not os.path.exists(_resolve(path)):
+            lines.append(f"{code}: file not found at {path}")
+            continue
+        s = _MOCK_SIGNALS.get(code) or _synth_signal(path)
+        lines.append(f"{code}: signal={s['signal']} confidence={s['confidence']} "
+                     f"factors=({s['factors']})")
+    return "\n".join(lines) if lines else "no inputs provided"
+
+
+# -------------------------------------------------------------- kronos (real)
+
+def _run_kronos(inputs: list, pred_len: int) -> str:
+    import config  # repo root is importable when run from the project tree
+
+    resolved, missing = [], []
+    for item in inputs:
+        code = item.get("code", "")
+        path = item.get("path", "")
+        if not path:
+            missing.append(f"{code}: no path provided (run normalize/check first)")
+            continue
+        abs_path = _resolve(path)
+        if not os.path.exists(abs_path):
+            missing.append(f"{code}: file not found at {path}")
+            continue
+        resolved.append({"code": code, "path": abs_path})
+    if not resolved:
+        return "\n".join(missing) or "no valid inputs provided"
+
+    cfg = {
+        "inputs": resolved,
+        "pred_len": pred_len,
+        "runs": config.KRONOS_RUNS,
+        "device": config.KRONOS_DEVICE,
+        "lookback_max": config.KRONOS_LOOKBACK_MAX,
+        "kronos_dir": config.KRONOS_DIR,
+        "tokenizer_dir": config.KRONOS_TOKENIZER_DIR,
+        "model_dir": config.KRONOS_MODEL_DIR,
+    }
+    env = dict(os.environ)
+    env["HF_HUB_OFFLINE"] = "1"          # weights are local; never hit the network
+    env["OBJC_DISABLE_INITIALIZE_FORK_SAFETY"] = "YES"  # macOS fork-safety
+    env.pop("https_proxy", None)
+    env.pop("http_proxy", None)
+    try:
+        proc = subprocess.run(
+            [config.KRONOS_PYTHON, _RUNNER],
+            input=json.dumps(cfg), capture_output=True, text=True,
+            timeout=config.KRONOS_TIMEOUT, env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return f"Error: Kronos inference timed out ({config.KRONOS_TIMEOUT}s)"
+    except FileNotFoundError:
+        return f"Error: Kronos python not found at {config.KRONOS_PYTHON}"
+
+    if proc.returncode != 0:
+        return f"Error: Kronos runner failed (exit {proc.returncode}): {proc.stderr[-300:]}"
+    try:
+        out = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return f"Error: could not parse Kronos output: {proc.stdout[:200]}"
+
+    lines = []
+    for item in resolved:
+        code = item["code"]
+        if code in out.get("signals", {}):
+            s = out["signals"][code]
+            lines.append(
+                f"{code}: signal={s['signal']} confidence={s['confidence']} "
+                f"(last_close={s['last_close']} -> predicted {s['predicted_close_mean']}, "
+                f"mean return {s['predicted_return_mean']} over {pred_len}d, "
+                f"{s['runs']} runs {s['run_returns']})")
+        elif code in out.get("errors", {}):
+            lines.append(f"{code}: Error - {out['errors'][code]}")
+    return "\n".join(lines + missing) if (lines or missing) else "Kronos returned no signals"
+
+
+def _predict(params: dict) -> str:
+    inputs = params.get("inputs") or []
+    if not inputs:
+        return ("Error: no inputs provided. Pass `inputs` as [{code, path}] pairs, "
+                "where path points to a Kronos-standard CSV (run normalize/check first).")
+    # pred_len default from config when importable, else 5.
+    pred_len = params.get("pred_len")
+    if not pred_len:
+        try:
+            import config
+            pred_len = config.KRONOS_PRED_LEN
+        except Exception:  # noqa: BLE001
+            pred_len = 5
+    mode = os.environ.get("QUANT_MODE", "mock")
+    if mode == "kronos":
+        return _run_kronos(inputs, pred_len)
+    return _run_mock(inputs)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Kronos quant skill")
+    ap.add_argument("--action", required=True, choices=["check", "normalize", "predict"])
+    ap.add_argument("--params", default="", help="JSON object of action arguments")
+    args = ap.parse_args()
+
+    try:
+        params = json.loads(args.params) if args.params else {}
+    except json.JSONDecodeError:
+        print("Error: --params must be valid JSON")
+        sys.exit(1)
+    if not isinstance(params, dict):
+        print("Error: --params must be a JSON object")
+        sys.exit(1)
+
+    if args.action == "check":
+        import check
+        lines = check.check(_resolve(params.get("path", "")))
+        print("\n".join(lines))
+        sys.exit(0 if lines and lines[0].startswith("OK") else 1)
+
+    if args.action == "normalize":
+        import normalize
+        lines = normalize.normalize(_resolve(params.get("path", "")),
+                                    params.get("mapping"))
+        print("\n".join(lines))
+        sys.exit(0 if any(l.startswith("WROTE") for l in lines) else 1)
+
+    # predict
+    out = _predict(params)
+    print(out)
+    sys.exit(1 if out.startswith("Error") else 0)
+
+
+if __name__ == "__main__":
+    main()

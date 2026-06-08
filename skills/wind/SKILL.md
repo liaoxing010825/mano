@@ -1,7 +1,7 @@
 ---
 name: wind
 description: Fetch Chinese-market financial data from the Wind terminal (quotes, intraday bars, valuations, fundamentals, realtime snapshots, indices). Use when the user asks for stock prices, PE/PB/PS, ROE, market cap, dividend yield, OHLCV bars, money flows, financials, or any A-share / HK / index data.
-executable: fetch.py
+executable: scripts/fetch.py
 actions: resolve, market_data, intraday, realtime, index, moneyflow, fundamentals, financials, dividends, valuation, research_reports, consensus
 ---
 
@@ -14,9 +14,9 @@ files under `data/wind/`; the model reads the files on demand with `shell`.
 
 ```
 skill(name="wind", action="market_data",
-      inputs=[{"name":"贵州茅台","code":"600519.SH"},
-              {"name":"五粮液","code":"000858.SZ"}],
-      begin="-7TD")
+      params={"inputs":[{"name":"贵州茅台","code":"600519.SH"},
+                        {"name":"五粮液","code":"000858.SZ"}],
+              "begin":"-7TD"})
 ```
 
 Returns one `OK ...path` line per file written. Never returns the data itself —
@@ -25,9 +25,12 @@ read the files with `shell` (head/tail/grep).
 When unsure of a code, use `resolve` first:
 
 ```
-skill(name="wind", action="resolve", query="茅台")
+skill(name="wind", action="resolve", params={"query":"茅台"})
 # → 贵州茅台 / 600519.SH
 ```
+
+All action arguments go inside `params` (a JSON object): `inputs` (the
+`[{name, code}]` pairs), `query` (for resolve), `begin`/`end` (time range).
 
 ## Code safety: name + code pair must be exact
 
@@ -271,6 +274,6 @@ A-shares + mainstream indices). Re-run weekly to pick up new listings / renames
 / delistings:
 
 ```bash
-python skills/wind/bootstrap_securities.py             # A-shares + indices
-python skills/wind/bootstrap_securities.py --include-hk # also HK main board
+python skills/wind/scripts/bootstrap_securities.py             # A-shares + indices
+python skills/wind/scripts/bootstrap_securities.py --include-hk # also HK main board
 ```

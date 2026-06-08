@@ -230,17 +230,19 @@ def _project_data_dir() -> str:
     return os.path.join(os.path.dirname(SKILLS_DIR), "data")
 
 
-def run_executable(name: str, action: str, pairs: list | None = None,
-                   query: str = "") -> str:
+def run_executable(name: str, action: str, params: dict | None = None) -> str:
     """Run a skill's bundled executable with STRUCTURED args.
 
     Uses a subprocess argument list (never a shell string), so there is no command
     string for the model to mis-quote — the reliability win over having the model
     assemble a `shell` command itself.
 
-    Convention: the executable takes `--action <action>` and either
-    `--pairs <json>` (list of {"name","code"} for securities, verified before
-    fetch) or `--query <text>` (for lookup actions like resolve).
+    Generic contract: the executable takes `--action <action>` and `--params
+    <json>`, where params is an arbitrary JSON object whose keys are defined by
+    that skill's own SKILL.md (e.g. wind uses inputs/query/begin/end, kronos uses
+    path/inputs/pred_len). The core never interprets the keys — each skill's
+    script validates and consumes its own params. This keeps the registry and the
+    skill tool ignorant of any specific skill.
     """
     meta = _REGISTRY.get(name)
     if not meta or not meta.get("executable"):
@@ -250,10 +252,8 @@ def run_executable(name: str, action: str, pairs: list | None = None,
         return f"Error: skill executable not found: {exe}"
 
     cmd = [sys.executable, exe, "--action", action]
-    if pairs:
-        cmd += ["--pairs", json.dumps(pairs, ensure_ascii=False)]
-    if query:
-        cmd += ["--query", query]
+    if params:
+        cmd += ["--params", json.dumps(params, ensure_ascii=False)]
     # Force the child to emit UTF-8 stdout (its prints contain Chinese). Without
     # this, a Windows GBK console locale makes the child's print() fail or the
     # parent's pipe decode crash — both leave the model with empty/garbled output.

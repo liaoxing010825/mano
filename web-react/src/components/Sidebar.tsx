@@ -1,5 +1,5 @@
 import type { SessionSummary } from "../api";
-import { IconTrash, IconPlus, IconBolt } from "../icons";
+import { IconTrash, IconPlus } from "../icons";
 
 export default function Sidebar({
   sessions,
@@ -7,14 +7,12 @@ export default function Sidebar({
   onOpen,
   onNew,
   onDelete,
-  onManageSkills,
 }: {
   sessions: SessionSummary[];
   activeId: string | null;
   onOpen: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string, title: string) => void;
-  onManageSkills: () => void;
 }) {
   return (
     <aside className="w-[260px] shrink-0 border-r border-term-border bg-term-panel flex flex-col">
@@ -29,12 +27,6 @@ export default function Sidebar({
           className="mt-3 w-full flex items-center justify-center gap-1.5 bg-term-accent/15 text-term-accent border border-term-accent/30 rounded-lg py-2 text-sm font-medium hover:bg-term-accent/25 transition"
         >
           <IconPlus className="w-4 h-4" /> 新会话
-        </button>
-        <button
-          onClick={onManageSkills}
-          className="mt-2 w-full flex items-center justify-center gap-1.5 text-term-muted border border-term-border rounded-lg py-1.5 text-[13px] hover:text-term-text hover:border-term-accent/40 transition"
-        >
-          <IconBolt className="w-3.5 h-3.5" /> 管理 Skill
         </button>
       </div>
 

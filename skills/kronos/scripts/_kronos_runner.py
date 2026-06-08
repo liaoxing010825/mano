@@ -1,15 +1,16 @@
 """Kronos inference runner — executed as a subprocess by the torch-enabled venv.
 
-The agent runs on a python without torch, so the quant tool shells out to this
-script using the Kronos venv interpreter. Contract:
+The agent's python has no torch, so predict.py shells out to this script using
+the Kronos venv interpreter. Contract:
 
-  stdin  : JSON {market_dir, codes, pred_len, runs, tokenizer_dir, model_dir,
-                 device, lookback_max}
+  stdin  : JSON {inputs:[{code,path(absolute)}], pred_len, runs, tokenizer_dir,
+                 model_dir, device, lookback_max, kronos_dir}
   stdout : JSON {signals: {code: {...}}, errors: {code: msg}}
 
-This script owns the full Wind -> Kronos pipeline (format adapt, time axis,
-multi-run sampling, signal derivation) so the agent never has to. It is NOT
-imported by the agent process.
+This script owns the full pipeline (read STANDARD csv, time axis, multi-run
+sampling, signal derivation) so the agent never has to. It reads the Kronos
+STANDARD format (timestamps,open,high,low,close,volume[,amount]) — NOT a
+Wind-specific layout. It is NOT imported by the agent process.
 """
 import json
 import os
@@ -28,12 +29,16 @@ class _Tee:
         pass
 
 
+def read_standard_csv(path: str) -> pd.DataFrame:
+    """Kronos standard CSV -> model input DataFrame (timestamps + OHLCV[+amount]).
 
-def adapt_wind_csv(path: str) -> pd.DataFrame:
-    """Wind daily CSV -> Kronos input DataFrame (timestamps + OHLCV+amount)."""
+    Expects the standard columns; if `amount` is absent it is filled with 0.0 so
+    the predictor's expected feature set is satisfied.
+    """
     df = pd.read_csv(path)
-    df = df.rename(columns={"date": "timestamps"})
     df["timestamps"] = pd.to_datetime(df["timestamps"])
+    if "amount" not in df.columns:
+        df["amount"] = 0.0
     keep = ["timestamps", "open", "high", "low", "close", "volume", "amount"]
     df = df[[c for c in keep if c in df.columns]]
     return df.sort_values("timestamps").reset_index(drop=True)
@@ -69,7 +74,6 @@ def derive_signal(hist: pd.DataFrame, pred_closes: list) -> dict:
 
     final_dir = direction(mean_ret)
     agree = sum(1 for r in rets if direction(r) == final_dir) / len(rets)
-    # Confidence: agreement weighted, nudged by move size (capped).
     magnitude = min(abs(mean_ret) / 0.05, 1.0)
     confidence = round(0.5 * agree + 0.5 * magnitude, 2)
     return {
@@ -91,13 +95,11 @@ def main() -> None:
     lookback_max = cfg.get("lookback_max", 512)
     device = cfg.get("device", "cpu")
 
-    # The Kronos model and HF loader print progress to stdout, which would
-    # corrupt our JSON contract. Capture the real stdout, mute it during all
-    # model work, and restore it only to emit the final JSON.
+    # The Kronos model and HF loader print progress to stdout, which would corrupt
+    # our JSON contract. Mute it during all model work, restore to emit JSON.
     real_stdout = sys.stdout
     sys.stdout = _Tee()
 
-    # Import torch/model only here so import errors surface as a clean JSON error.
     sys.path.insert(0, cfg["kronos_dir"])
     from model import Kronos, KronosTokenizer, KronosPredictor
 
@@ -111,10 +113,10 @@ def main() -> None:
         code = item["code"]
         path = item["path"]
         if not os.path.exists(path):
-            errors[code] = "market csv not found"
+            errors[code] = "standard csv not found"
             continue
         try:
-            df = adapt_wind_csv(path)
+            df = read_standard_csv(path)
             x_df, x_ts, y_ts, hist = build_timeaxis(df, pred_len, lookback_max)
             pred_closes = []
             for _ in range(runs):

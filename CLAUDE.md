@@ -30,7 +30,7 @@ agent 自主编排工具完成——下载数据到本地文件、用 shell 按�
 - **Kronos 量化模型**：跑在独立 venv `/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python`
   （Python 3.13 + torch 2.11 + MPS）。Agent 通过 subprocess 调它，**torch 与主进程隔离**。
 - 网络需代理时：`export https_proxy=http://127.0.0.1:8118; export http_proxy=http://127.0.0.1:8118`
-  （注意：调 Kronos 时 quant tool 会主动 **unset 代理** 并设 `HF_HUB_OFFLINE=1`，因权重已在本地）。
+  （注意：调 Kronos 时 kronos skill 会主动 **unset 代理** 并设 `HF_HUB_OFFLINE=1`，因权重已在本地）。
 
 ## 文件结构
 
@@ -45,15 +45,16 @@ mano-alto/
 │   ├── registry.py       # @register_tool 注册表（tool 延展性核心）
 │   ├── __init__.py       # import 各 tool 即注册；导出 dispatch/get_schemas/...
 │   ├── shell_tool.py     # shell：黑名单 + cwd 限制 + 输出截断 + 大文件 cat 拦截
-│   ├── quant_tool.py     # quant：mock / kronos 双模式
-│   ├── skill_tool.py     # skill：统一桥接工具，按需加载某个 skill 正文
-│   └── kronos_runner.py  # Kronos 推理脚本（由 venv python 以 subprocess 执行，不被主进程 import）
+│   └── skill_tool.py     # skill：唯一的泛化桥接工具，零 skill 特判（name/action/params/args）
 ├── skills/
-│   ├── registry.py       # skill 扫描+frontmatter 解析（渐进式披露：只露名字/描述）
+│   ├── registry.py       # skill 扫描+frontmatter 解析（渐进式披露 + 启用开关 + 泛化 executable 契约）
 │   ├── __init__.py       # import 即扫描 skills/
-│   └── wind/             # 第一个 skill：自包含能力包
-│       ├── SKILL.md      # 知识：WindPy API 参考 + 「如何取数（跑 fetch.py）」
-│       └── fetch.py      # 可执行：取数脚本（mock/real 双模式），agent 用 shell 运行
+│   ├── wind/             # skill：取金融数据（SKILL.md + scripts/）
+│   │   ├── SKILL.md      # 知识：WindPy API 参考 + 「如何取数」
+│   │   └── scripts/      # fetch.py（mock/real 双模式）+ bootstrap_securities.py
+│   └── kronos/           # skill：量化信号（SKILL.md + scripts/），接通用 OHLCV，不绑 wind
+│       ├── SKILL.md      # check/normalize/predict 三 action + 标准格式契约
+│       └── scripts/      # predict.py(入口) + check.py + normalize.py + _kronos_runner.py(venv 端)
 ├── mock/
 │   ├── setup_mock.py     # 生成基础 mock 数据（行情/研报/一致预期/基本面/memory），并调 setup_extra
 │   └── setup_extra.py    # 生成扩展 mock 数据（分钟/实时/指数/资金流/财务/分红/估值），确定性
@@ -62,7 +63,7 @@ mano-alto/
 ├── data/                 # agent 工作区（运行时生成）
 │   ├── wind/             # 原始数据：market/reports/consensus/intraday/realtime/index/
 │   │                     #   moneyflow/financials/dividends/valuation/ + fundamentals.json
-│   ├── processed/        # 预处理特征（目前由 quant tool 内部处理，未落盘）
+│   ├── processed/        # kronos normalize 落盘的标准格式 CSV（{stem}_kronos.csv）
 │   ├── output/           # 报告输出
 │   └── memory/           # preferences.md / history.md / watchlist.md（暂未接入 loop）
 └── CLAUDE.md             # 本文件
@@ -75,27 +76,30 @@ mano-alto/
 | tool | 作用 | 关键点 |
 |------|------|--------|
 | `shell` | 万能命令行 | cwd=`data/`，用相对路径。黑名单 + 输出截断 4000 字符。**裸 `cat` 大文件会被拦截**并返回 grep/head 模板（error-as-guidance，借鉴 Claude Code Read tool）。读取策略写在 tool description 里，不在 system prompt。 |
-| `quant` | 量化信号 | **方案 B**：只接受 `codes`，内部完成 Wind→Kronos 格式适配/时间轴/多次采样/信号推导，LLM 不写预处理代码。双模式见下。 |
-| `skill` | 加载某个 skill 正文 | 桥接工具：模型用它按需拉取某个 skill 的完整 SKILL.md。这是渐进式披露的执行点。 |
+| `skill` | 用某个 skill（跑 action 或读正文） | **唯一的泛化桥**：`skill(name, action, params)` 跑某 action（`params` 是自由 JSON，键由各 skill 的 SKILL.md 定义）；`skill(name)` 读正文。**零 skill 特判**——它不认识任何具体 skill，校验下沉到各 skill 自己的脚本。加新 skill 不用改它。 |
 
-**Skills（按需加载的知识/能力包，`skills/<名>/SKILL.md`）**：
+**Skills（按需加载的知识/能力包，`skills/<名>/SKILL.md` + `scripts/`）**：
 
 | skill | 作用 | 关键点 |
 |-------|------|--------|
-| `wind` | 取金融数据（11 个 action） | **自包含且可直接执行**：`skill(name=wind, action=..., codes=[...])` 一步取数（走结构化 subprocess，不用模型拼 shell）。也可只传 name 读 SKILL.md 文档。知识(SKILL.md)+执行(fetch.py)合一。 |
+| `wind` | 取金融数据（12 个 action） | **自包含且可直接执行**：`skill(name=wind, action=..., params={inputs:[{name,code}], begin,end})` 一步取数（结构化 subprocess，不用模型拼 shell）。也可只传 name 读 SKILL.md。脚本在 `scripts/`（fetch.py + bootstrap_securities.py）。 |
+| `kronos` | 量化信号（check/normalize/predict） | **与 wind 解耦**：接通用 OHLCV 标准格式（`timestamps,open,high,low,close,volume[,amount]`），用户自带数据即可量化。`check` 校验、`normalize` 转标准格式、`predict` 出信号。predict 双模式（mock/kronos）见下。脚本在 `scripts/`。 |
 
-**wind 的 11 个 action**（mock 数据已配齐，叙事一致：茅台强 / 五粮液稳 / 洋河弱）：
+**wind 的 12 个 action**（mock 数据已配齐，叙事一致：茅台强 / 五粮液稳 / 洋河弱）：
 - 行情类：`market_data`(日频) `intraday`(5分钟) `realtime`(盘口快照) `index`(指数) `moneyflow`(主力/北向资金)
 - 财务估值类：`fundamentals`(基本面快照) `financials`(分季营收利润趋势) `dividends`(分红送配) `valuation`(PE/PB分位)
-- 研究类：`research_reports`(研报摘要) `consensus`(一致预期)
+- 研究类：`research_reports`(研报摘要) `consensus`(一致预期) · 查询类：`resolve`(名称⇄代码)
 - 落盘位置 + 背后真实 WindPy API（wsd/wss/wsi/wsq）见 `skills/wind/SKILL.md` 的 Action 速查表。
-- 加新 action = 在 `fetch.py` 的 `ACTIONS` 表加一行 + frontmatter `actions:` 加名字 + 配 mock 数据。
+- 加新 action = 在 `scripts/fetch.py` 的 `ACTIONS` 表加一行 + frontmatter `actions:` 加名字 + 配 mock 数据。
 
 **tool vs skill 区别**（对齐 Claude Code）：
 - **tool** = 可执行函数，schema 常驻 system prompt（始终可见）。
-- **skill** = 一份 markdown 指令 + 可选可执行脚本，**渐进式披露**：平时系统 prompt 只有名字+描述（省 token）。
-  可执行 skill 支持 `skill(name, action, codes)` 直接跑(声明 `executable:` + `actions:` frontmatter)；
-  或 `skill(name)` 读正文。加 skill = 建一个 `SKILL.md`（+可选脚本），自动被发现。
+- **skill** = 一份 markdown 指令 + 可选 `scripts/` 可执行脚本，**渐进式披露**：平时系统 prompt 只有名字+描述（省 token）。
+  可执行 skill 支持 `skill(name, action, params)` 直接跑(声明 `executable:` + `actions:` frontmatter)；
+  或 `skill(name)` 读正文。加 skill = 建一个 `SKILL.md`（+可选 `scripts/`），自动被发现，**不用改 skill_tool**。
+- **executable 契约（泛化）**：registry 用 `--action <a> --params <json>` 调脚本；`params` 键由各 skill 自定，
+  核心层不解释。校验在各 skill 脚本内（如 wind 的 `validate_pairs`）。mock/real 也由各脚本自己读 env 判别
+  （wind=`WIND_MODE`、kronos=`QUANT_MODE`，默认 mock），核心层对 mock 无感知。
 - 经验法则：**加确定性能力 → 写 tool；加「怎么做某事」的知识（可带脚本）→ 写 skill。**
 
 ### Skill 广场（启用/停用开关）
@@ -113,30 +117,45 @@ mano-alto/
 
 ```
 skill(name=wind)            # 加载 SKILL.md 正文（含 API 参考 + 运行说明）
-  ↓ 模型读完，知道该跑 fetch.py
-shell: python3 ${SKILL_DIR}/fetch.py --action consensus --codes 002304.SZ
+  ↓ 模型读完，知道怎么调
+skill(name=wind, action=consensus, params={inputs:[{name:"洋河股份", code:"002304.SZ"}]})
   ↓ 脚本落盘数据，返回文件路径（不返回数据内容）
 shell: cat wind/consensus/002304_SZ.json   # 按需读取
 ```
 
-- `fetch.py` 双模式（env `WIND_MODE`）：`mock`（默认，校验/返回预生成文件路径）/ `real`（Phase 2 接真实 WindPy，分支待补全）。
+- `scripts/fetch.py` 双模式（env `WIND_MODE`）：`mock`（默认，校验/返回预生成文件路径）/ `real`（接真实 WindPy）。
+- registry 用 `--action <a> --params <json>` 调脚本；`params` 含 `inputs/query/begin/end`，由 fetch.py 自己取用。
 - `${SKILL_DIR}` 由 skill registry 在加载正文时替换为该 skill 的绝对目录。
-- 真实 WindPy API（wsd/wss/wsi/west_ 字段等）记录在 SKILL.md，Phase 2 照此补全 `fetch.py` 的 real 分支。
+- 真实 WindPy API（wsd/wss/wsi/west_ 字段等）记录在 SKILL.md。
 
 
-## quant 双模式（重要）
+## kronos skill（量化信号，与 wind 解耦）
 
-`config.QUANT_MODE`（环境变量 `QUANT_MODE`）：
-- `mock`（默认）：返回固定信号（spec 示例那套），零依赖。**测 agent 编排能力时用**，不被模型推理耗时干扰。
-- `kronos`：subprocess 调 venv python 跑 `kronos_runner.py` → 真实 Kronos 推理。
+**核心解耦**：kronos 接**通用 OHLCV 标准格式**（`timestamps,open,high,low,close,volume[,amount]`），
+不绑 wind。用户自带符合格式的数据即可量化；wind 数据需先 `normalize` 转标准格式。
 
-Kronos 链路（全在 quant tool / runner 内部，对 LLM 透明）：
-1. 读 `data/wind/market/{code}_daily.csv`（原始 Wind 格式）
-2. 适配：`date`→`timestamps`，只留 OHLCV+amount，丢 pe_ttm/pb/turn，按时间升序
-3. 时间轴：取最近 ≤512 根历史 + 生成未来 N 个交易日（`bdate_range`）
-4. 跑 `KRONOS_RUNS`（默认 3）次采样推理（Kronos 是生成式采样模型，每次结果略不同）
-5. 信号推导：用预测累计收益的符号定方向（±1% 阈值），用多次 run 的方向一致性 + 涨跌幅算 confidence
-6. 返回 JSON → quant tool 格式化成可读文本
+三个 action：
+- `check`（纯 stdlib）：校验某 CSV 是否符合标准格式，不合格列出原因。
+- `normalize`（纯 stdlib）：任意 OHLCV CSV → 标准格式，落盘 `data/processed/{stem}_kronos.csv`，返回路径。
+  自动识别常见列别名（date→timestamps、vol→volume…），不认识时传 `mapping` 显式映射。
+- `predict`：对标准 CSV 出信号。双模式（env `QUANT_MODE`）：
+  - `mock`（默认）：从 close 列趋势推导固定/合成信号，零依赖（**不读 wind securities.csv**）。测编排用。
+  - `kronos`：subprocess 调 venv python 跑 `scripts/_kronos_runner.py` → 真实 Kronos 推理。
+
+解耦后的典型链路：
+```
+skill(wind, market_data, params={inputs:[{name,code}]})   # → wind/market/{code}_daily.csv
+skill(kronos, normalize, params={path:"wind/market/600519_SH_daily.csv"})  # → processed/..._kronos.csv
+skill(kronos, predict,   params={inputs:[{code:"600519.SH", path:"processed/600519_SH_daily_kronos.csv"}]})
+```
+或用户自带标准 CSV：`kronos.check → kronos.predict`，完全不经 wind。
+
+Kronos 链路（kronos 模式，全在 `scripts/_kronos_runner.py` 内部，对 LLM 透明）：
+1. 读标准格式 CSV（`read_standard_csv`：timestamps + OHLCV+amount，缺 amount 补 0，按时间升序）
+2. 时间轴：取最近 ≤512 根历史 + 生成未来 N 个交易日（`bdate_range`）
+3. 跑 `KRONOS_RUNS`（默认 3）次采样推理（Kronos 是生成式采样模型，每次结果略不同）
+4. 信号推导：用预测累计收益的符号定方向（±1% 阈值），用多次 run 的方向一致性 + 涨跌幅算 confidence
+5. 返回 JSON → predict.py 格式化成可读文本
 
 Kronos 权重：本地 `/Users/mlamp/Projects/Kronos/_local_models/{Kronos-Tokenizer-base,Kronos-small}`
 （curl 从 hf-mirror 下载的，~110MB；离线可用）。模型源码 `/Users/mlamp/Projects/Kronos`。
@@ -160,8 +179,8 @@ QUANT_MODE=kronos PORT=8800 python3 server.py   # 网页版用真实 Kronos
 # 4. 真实 Kronos 模式（CLI，需 venv + 本地权重）
 QUANT_MODE=kronos python3 agent.py "用量化模型分析茅台五粮液洋河，给交易信号和建议"
 
-# 5. 单独测某个 tool（不走 LLM）
-python3 -c "from tools import dispatch; print(dispatch('quant', {'codes':['600519.SH']}))"
+# 5. 单独测某个 skill（不走 LLM）
+python3 -c "from skills import run_executable; print(run_executable('kronos', 'predict', {'inputs':[{'code':'600519.SH','path':'processed/600519_SH_daily_kronos.csv'}]}))"
 
 # 6. 直接验证 Kronos 链路（绕过 agent）
 /Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python scratch/kronos_pipeline_probe.py
