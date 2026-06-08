@@ -56,3 +56,4 @@ research/
 | 日期 | 主题 | 作者 |
 | --- | --- | --- |
 | 2026-06-08 | [kv-cache-audit](2026-06-08-kv-cache-audit.md) | 尤利西斯 (DESKTOP-EUALFEF) |
+| 2026-06-08 | [multi-model-coresidency](2026-06-08-multi-model-coresidency.md) | 尤利西斯 (DESKTOP-EUALFEF) |
