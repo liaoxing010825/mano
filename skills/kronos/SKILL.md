@@ -1,16 +1,15 @@
 ---
 name: kronos
 description: Run the Kronos quant model on standardized OHLCV price data to get a bullish/neutral/bearish trading signal with confidence. Use this skill WHENEVER the user wants a quant signal, price forecast, model-based trading view, or "what does the model say" on a stock — it works on ANY OHLCV time series (timestamps,open,high,low,close,volume[,amount]), not only Wind data. Also validates raw price files (check) and standardizes them into Kronos format (normalize). Reach for it even if the user does not say "Kronos" by name.
-executable: scripts/predict.py
-actions: check, normalize, predict
 ---
 
 # Kronos
 
 Generate a quant trading signal from a price time series, using the Kronos
-forecasting model. Decoupled from any data source: it consumes a **standard
-OHLCV CSV**, so it works on Wind data, a user's own export, or anything else —
-as long as the file is in (or normalized to) the standard format.
+forecasting model. You run the bundled `predict.py` script with the `shell` tool.
+Decoupled from any data source: it consumes a **standard OHLCV CSV**, so it works
+on Wind data, a user's own export, or anything else — as long as the file is in
+(or normalized to) the standard format.
 
 ## Standard data format (the contract)
 
@@ -31,31 +30,38 @@ column), run **normalize** first.
 
 ## Actions
 
-| Action | params | Does |
+Run via `shell` (cwd is already `data/`). The action is the first argument:
+
+| Action | Command | Does |
 |---|---|---|
-| `check` | `{path}` | Verify a CSV is valid Kronos input. Reports `OK ...` or the exact problems. |
-| `normalize` | `{path, mapping?}` | Convert any OHLCV CSV → standard format; writes `data/processed/{stem}_kronos.csv` and returns its path. |
-| `predict` | `{inputs:[{code,path}], pred_len?}` | Run the model on standard CSVs; returns a signal per code. |
+| `check` | `predict.py check --path <csv>` | Verify a CSV is valid Kronos input. Reports `OK ...` or the exact problems. |
+| `normalize` | `predict.py normalize --path <csv>` | Convert any OHLCV CSV → standard format; writes `data/processed/{stem}_kronos.csv` and returns its path. |
+| `predict` | `predict.py predict --code <code> --path <csv>` | Run the model on standard CSVs; returns a signal per code. |
 
 ## Typical flows
 
 **You already have standard data** (or want to verify):
-```
-skill(name="kronos", action="check", params={"path":"processed/600519_SH_daily_kronos.csv"})
-skill(name="kronos", action="predict",
-      params={"inputs":[{"code":"600519.SH","path":"processed/600519_SH_daily_kronos.csv"}]})
+```bash
+uv run ${SKILL_DIR}/scripts/predict.py check --path processed/600519_SH_daily_kronos.csv
+uv run ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv
 ```
 
 **Starting from Wind data** (decoupled chain):
-```
-# 1. fetch with the wind skill → wind/market/600519_SH_daily.csv
-skill(name="wind", action="market_data", params={"inputs":[{"name":"贵州茅台","code":"600519.SH"}]})
-# 2. normalize to the Kronos standard
-skill(name="kronos", action="normalize", params={"path":"wind/market/600519_SH_daily.csv"})
+```bash
+# 1. fetch with the wind skill first (load it: skill(name="wind")) →
+#    wind/market/600519_SH_daily.csv
+# 2. normalize that file to the Kronos standard
+uv run ${SKILL_DIR}/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv
 #    → WROTE processed/600519_SH_daily_kronos.csv
 # 3. predict on the standardized file
-skill(name="kronos", action="predict",
-      params={"inputs":[{"code":"600519.SH","path":"processed/600519_SH_daily_kronos.csv"}]})
+uv run ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv
+```
+
+For several stocks, repeat the `--code X --path Y` pair (same order):
+```bash
+uv run ${SKILL_DIR}/scripts/predict.py predict \
+  --code 600519.SH --path processed/600519_SH_daily_kronos.csv \
+  --code 002304.SZ --path processed/002304_SZ_daily_kronos.csv
 ```
 
 Paths are relative to the `data/` workspace (the shell's cwd). `predict` returns
@@ -68,13 +74,11 @@ text like:
 
 `normalize` auto-detects common aliases (`date`/`datetime`→`timestamps`,
 `vol`→`volume`, `amt`/`turnover`→`amount`, etc.). When your column names are not
-recognized (e.g. Chinese headers), pass an explicit mapping:
+recognized (e.g. Chinese headers), pass an explicit mapping as `src=std` pairs:
 
-```
-skill(name="kronos", action="normalize",
-      params={"path":"my_prices.csv",
-              "mapping":{"日期":"timestamps","开盘":"open","最高":"high",
-                         "最低":"low","收盘":"close","成交量":"volume"}})
+```bash
+uv run ${SKILL_DIR}/scripts/predict.py normalize --path my_prices.csv \
+  --mapping 日期=timestamps,开盘=open,最高=high,最低=low,收盘=close,成交量=volume
 ```
 
 ## Modes (mock vs real)
@@ -102,7 +106,7 @@ skills/kronos/
                           #   time axis, multi-run sampling, signal derivation)
 ```
 
-- The skill runner calls `predict.py --action <a> --params <json>`.
+- You invoke `predict.py <check|normalize|predict>` with flags (via `shell`).
 - `predict` (kronos mode) spawns `config.KRONOS_PYTHON _kronos_runner.py`,
   piping a JSON config in and reading `{signals, errors}` JSON out.
 - Signal derivation: direction = sign of predicted cumulative return (±1%

@@ -230,7 +230,6 @@ class Handler(BaseHTTPRequestHandler):
         # 4. Reload registry so the skill is immediately usable.
         skills_pkg.rescan()
         self._send_json({"ok": True, "name": name,
-                         "runnable": skills_pkg.has_executable(name),
                          "skills": skills_pkg.get_skill_names()})
 
     def _handle_skill_delete(self):

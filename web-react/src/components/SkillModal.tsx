@@ -127,11 +127,6 @@ export default function SkillModal({ onClose }: { onClose: () => void }) {
                       >
                         {s.source === "builtin" ? "内置" : "用户"}
                       </span>
-                      {s.runnable && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-term-warn/15 text-term-warn">
-                          可执行
-                        </span>
-                      )}
                     </div>
                   </div>
                   <Toggle on={s.enabled} onClick={() => onToggle(s)} />

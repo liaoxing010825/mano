@@ -1,52 +1,60 @@
 ---
 name: wind
 description: Fetch Chinese-market financial data from the Wind terminal (quotes, intraday bars, valuations, fundamentals, realtime snapshots, indices). Use when the user asks for stock prices, PE/PB/PS, ROE, market cap, dividend yield, OHLCV bars, money flows, financials, or any A-share / HK / index data.
-executable: scripts/fetch.py
-actions: resolve, market_data, intraday, realtime, index, moneyflow, fundamentals, financials, dividends, valuation, research_reports, consensus
 ---
 
 # Wind
 
-Fetch financial data from a locally running Wind terminal. Data is written to
-files under `data/wind/`; the model reads the files on demand with `shell`.
+Fetch financial data from a locally running Wind terminal. You run the bundled
+`fetch.py` script with the `shell` tool; it writes data to files under
+`data/wind/` and prints one `OK ...path` line per file. It never prints the data
+itself — read the files afterward with `shell` (head/tail/grep).
 
 ## How to call
 
-```
-skill(name="wind", action="market_data",
-      params={"inputs":[{"name":"贵州茅台","code":"600519.SH"},
-                        {"name":"五粮液","code":"000858.SZ"}],
-              "begin":"-7TD"})
+Run the script via `shell` (the shell cwd is already `data/`):
+
+```bash
+uv run ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
 ```
 
-Returns one `OK ...path` line per file written. Never returns the data itself —
-read the files with `shell` (head/tail/grep).
+- The action is the first argument: `market_data`, `valuation`, `consensus`, etc.
+  (full list in the Actions table below).
+- Each stock is a `--stock 名:码` pair (canonical full name, colon, code). Repeat
+  `--stock` for several stocks:
+  ```bash
+  uv run ${SKILL_DIR}/scripts/fetch.py valuation --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ
+  ```
+- Then read what it wrote:
+  ```bash
+  cat wind/valuation/600519_SH.json
+  ```
 
-When unsure of a code, use `resolve` first:
+When unsure of a code, resolve it first (no `--stock` needed):
 
-```
-skill(name="wind", action="resolve", params={"query":"茅台"})
+```bash
+uv run ${SKILL_DIR}/scripts/fetch.py resolve --query 茅台
 # → 贵州茅台 / 600519.SH
 ```
 
-All action arguments go inside `params` (a JSON object): `inputs` (the
-`[{name, code}]` pairs), `query` (for resolve), `begin`/`end` (time range).
+Other flags: `--begin` / `--end` (time range, see below), `--mode mock|real`
+(override the default). No JSON, no quotes — just plain flags.
 
 ## Code safety: name + code pair must be exact
 
-Every fetch requires `inputs` as `[{name, code}]` pairs. The pair is verified
-against `data/wind/securities.csv` (the master table, bootstrapped from Wind via
+Every fetch needs `--stock 名:码` pairs. The pair is verified against
+`data/wind/securities.csv` (the master table, bootstrapped from Wind via
 `bootstrap_securities.py` — covers all A-shares + mainstream indices). A fetch
 runs only when **both the canonical full name and the code match exactly**.
 Otherwise the call is rejected with the correct value echoed back — re-issue
 with that.
 
-- ✅ `{"name":"贵州茅台","code":"600519.SH"}` → fetched
-- ❌ `{"name":"贵州茅台","code":"000858.SZ"}` → REJECT, correct code returned
-- ❌ `{"name":"茅台","code":"600519.SH"}` → REJECT, full name required
-- ❌ `{"name":"未知公司","code":"999999.SH"}` → REJECT, use `resolve` first
+- ✅ `--stock 贵州茅台:600519.SH` → fetched
+- ❌ `--stock 贵州茅台:000858.SZ` → REJECT, correct code returned
+- ❌ `--stock 茅台:600519.SH` → REJECT, full name required
+- ❌ `--stock 未知公司:999999.SH` → REJECT, use `resolve` first
 
-This is a hard guarantee against the model silently fetching the wrong stock.
+This is a hard guarantee against silently fetching the wrong stock.
 
 ## Time range (begin / end)
 
@@ -77,9 +85,9 @@ today's full session for intraday).
 
 ## Actions
 
-| Action | Purpose | Needs `inputs` | Time-series | Output path |
+| Action | Purpose | Needs `--stock` | Time-series | Output path |
 |---|---|:---:|:---:|---|
-| `resolve` | Look up name ⇄ code | — (use `query`) | — | (returned inline) |
+| `resolve` | Look up name ⇄ code | — (use `--query`) | — | (returned inline) |
 | `market_data` | Daily OHLCV + turnover + PE/PB + main money inflow | ✓ | ✓ | `wind/market/{code}_daily.csv` |
 | `intraday` | 5-minute bars (OHLCV) | ✓ | ✓ | `wind/intraday/{code}_5min.csv` |
 | `index` | Daily series for indices | ✓ | ✓ | `wind/index/{code}_daily.csv` |

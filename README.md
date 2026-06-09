@@ -132,7 +132,7 @@ Agent Loop (agent.py) ── while-true：调模型 → 有 tool_call 就执行 
   │                       护栏：最大轮次 / 上下文压缩 / 重复调用检测 / 容错
   ├─ tools/  可执行函数（@register_tool 注册，schema 常驻系统提示）
   │    ├─ shell   读文件 / 跑 python / 处理数据（带沙箱 + 大文件 cat 拦截）
-  │    └─ skill   唯一的泛化桥：按需加载某技能正文 或 执行其 action
+  │    └─ skill   加载某技能的 SKILL.md 正文（然后照其中命令用 shell 跑脚本）
   └─ skills/ 按需加载的能力包（渐进式披露：平时只露名字+描述）
        ├─ wind     取金融数据：SKILL.md + scripts/fetch.py（12 个 action）
        └─ kronos   量化信号：SKILL.md + scripts/（check / normalize / predict）
@@ -148,11 +148,11 @@ data/  Agent 工作区（运行时生成，不入库）
 ### 工具 vs 技能
 
 - **工具（tool）**：可执行函数，schema 常驻系统提示，始终可见。当前只有 `shell` 和 `skill` 两个。
-- **技能（skill）**：一份 Markdown 指令（可附带可执行脚本），**渐进式披露**——
-  平时系统提示里只有名字+一行描述（省 token），正文/执行按需触发。如 `wind`、`kronos`。
-- `skill` 工具是**唯一的泛化桥**，不认识任何具体技能：`skill(name)` 读正文，
-  `skill(name, action, params)` 跑某 action（`params` 自由 JSON，键由各技能 SKILL.md 定义，校验下沉到各技能脚本）。
-  加新技能（含网页上传）零改 `skill` 工具。
+- **技能（skill）**：一份 Markdown 指令（可附带脚本），**渐进式披露**——
+  平时系统提示里只有名字+一行描述（省 token），正文按需触发。如 `wind`、`kronos`。
+- `skill` 工具对齐 **Claude Code 的 Skill 工具**：`skill(name)` 把该技能的 SKILL.md 正文注入对话，
+  模型读完**自己用 `shell` 跑技能里的脚本**（命令写在 SKILL.md 中，约定 `uv run ${SKILL_DIR}/scripts/...`）。
+  没有 action/params RPC——这与模型训练先验一致，避免调用出错。加新技能（含网页上传）零改 `skill` 工具。
 - 经验法则：**加确定性能力 → 写工具；加"怎么做某事"的知识（可带脚本）→ 写技能。**
 
 ### Skill 广场（启用/停用）
@@ -165,7 +165,7 @@ data/  Agent 工作区（运行时生成，不入库）
 
 取数走结构化调用，并对股票代码做**强制校验**（大模型对冷门股代码常记错）：
 
-- 不确定代码 → 先 `resolve` 查：`skill(wind, action=resolve, params={query:"茅台"})` → 返回 `贵州茅台 / 600519.SH`
+- 不确定代码 → 先 `resolve` 查：`uv run ${SKILL_DIR}/scripts/fetch.py resolve --query 茅台` → 返回 `贵州茅台 / 600519.SH`
 - 取数 → 传"名称+代码"配对，**两者在证券主表里匹配上才取数**；不匹配则拒绝并回显正确代码，
   让模型自纠正。**错误代码绝不会被用来取数。**
 - mock/real 双模式由 `WIND_MODE` 控制（默认 mock；real 接真实 WindPy）。

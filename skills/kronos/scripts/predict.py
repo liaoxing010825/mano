@@ -13,12 +13,12 @@ predict reads the Kronos STANDARD format (timestamps,open,high,low,close,
 volume[,amount]) — decoupled from Wind. Use `normalize` first on non-standard
 data, or `check` to confirm a file is ready.
 
-Contract (called by the skill runner):
-    python predict.py --action <check|normalize|predict> --params <json>
-params keys:
-    check     : {"path": "..."}
-    normalize : {"path": "...", "mapping": {src: std}?}
-    predict   : {"inputs": [{"code","path"}], "pred_len": int?}
+Contract (invoked by the model via the shell tool, per the kronos SKILL.md):
+    python predict.py <check|normalize|predict> [flags]
+    check     : --path <csv>
+    normalize : --path <csv> [--mapping src=std,src2=std2]
+    predict   : --code <code> --path <csv>  (repeat the pair for multiple stocks)
+                [--pred-len N]
 """
 import argparse
 import csv
@@ -192,34 +192,54 @@ def _predict(params: dict) -> str:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Kronos quant skill")
-    ap.add_argument("--action", required=True, choices=["check", "normalize", "predict"])
-    ap.add_argument("--params", default="", help="JSON object of action arguments")
+    ap = argparse.ArgumentParser(
+        description="Kronos quant skill",
+        epilog="Examples:\n"
+               "  predict.py check     --path processed/600519_SH_daily_kronos.csv\n"
+               "  predict.py normalize --path wind/market/600519_SH_daily.csv\n"
+               "  predict.py predict   --code 600519.SH --path processed/600519_SH_daily_kronos.csv",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("action", choices=["check", "normalize", "predict"])
+    ap.add_argument("--path", action="append", default=[],
+                    help="CSV path (relative to data/). For predict, repeat once per "
+                         "--code, in the same order. check/normalize take one --path.")
+    ap.add_argument("--code", action="append", default=[],
+                    help="stock code for predict, e.g. 600519.SH. Pair each with a "
+                         "--path in the same order.")
+    ap.add_argument("--mapping", default="",
+                    help="normalize only: column renames as src=std,src2=std2 "
+                         "(e.g. date=timestamps,vol=volume)")
+    ap.add_argument("--pred-len", type=int, default=0, dest="pred_len",
+                    help="predict only: forecast horizon in days (default from config)")
     args = ap.parse_args()
-
-    try:
-        params = json.loads(args.params) if args.params else {}
-    except json.JSONDecodeError:
-        print("Error: --params must be valid JSON")
-        sys.exit(1)
-    if not isinstance(params, dict):
-        print("Error: --params must be a JSON object")
-        sys.exit(1)
 
     if args.action == "check":
         import check
-        lines = check.check(_resolve(params.get("path", "")))
+        path = args.path[0] if args.path else ""
+        lines = check.check(_resolve(path))
         print("\n".join(lines))
         sys.exit(0 if lines and lines[0].startswith("OK") else 1)
 
     if args.action == "normalize":
         import normalize
-        lines = normalize.normalize(_resolve(params.get("path", "")),
-                                    params.get("mapping"))
+        path = args.path[0] if args.path else ""
+        mapping = None
+        if args.mapping:
+            mapping = dict(kv.split("=", 1) for kv in args.mapping.split(",") if "=" in kv)
+        lines = normalize.normalize(_resolve(path), mapping)
         print("\n".join(lines))
         sys.exit(0 if any(l.startswith("WROTE") for l in lines) else 1)
 
-    # predict
+    # predict — pair each --code with its --path (same order).
+    if len(args.code) != len(args.path):
+        print("Error: predict needs one --path per --code, in the same order "
+              "(e.g. --code 600519.SH --path processed/600519_SH_daily_kronos.csv)")
+        sys.exit(1)
+    inputs = [{"code": c, "path": p} for c, p in zip(args.code, args.path)]
+    params = {"inputs": inputs}
+    if args.pred_len:
+        params["pred_len"] = args.pred_len
     out = _predict(params)
     print(out)
     sys.exit(1 if out.startswith("Error") else 0)

@@ -1,27 +1,25 @@
 """Skill registry + loader — progressive disclosure (mirrors Claude Code).
 
-A skill is a folder under skills/ containing a SKILL.md file, optionally plus a
-bundled executable script:
+A skill is a folder under skills/ containing a SKILL.md file, optionally plus
+bundled scripts:
 
     skills/
       wind/
-        SKILL.md      # YAML frontmatter + markdown body
-        fetch.py      # optional executable (declared via `executable:` frontmatter)
+        SKILL.md         # YAML frontmatter (name + description) + markdown body
+        scripts/fetch.py # bundled script, invoked by the model via the shell tool
 
-Two ways to use a skill:
-  - Read its docs (progressive disclosure): only frontmatter (name + description)
-    sits in the system prompt; the full body loads lazily when invoked. Cheap.
-  - Execute it directly: if the skill declares an `executable`, the skill tool can
-    run it with STRUCTURED args (subprocess list, never a shell string) and return
-    the result in one step — fewer tool rounds, no shell-quoting failures.
+How a skill is used (mirrors Claude Code's Skill tool):
+  - The frontmatter (name + description) sits in the system prompt (cheap).
+  - When the model invokes the skill, its full SKILL.md body is injected into the
+    conversation (progressive disclosure). The body documents how to run any
+    bundled scripts; the model runs them itself via the `shell` tool. The runtime
+    does NOT dispatch structured "actions" — a skill is instructions + scripts.
 
 This file is dependency-free (hand-rolled frontmatter parser) so the agent's
 runtime stays minimal.
 """
 import json
 import os
-import subprocess
-import sys
 
 SKILLS_DIR = os.path.dirname(os.path.abspath(__file__))
 # User-installed skills (uploaded via the web UI) live outside the repo so they
@@ -32,10 +30,7 @@ USER_SKILLS_DIR = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills")
 # built-in skills default ON). Only DISABLED skills need an explicit entry.
 _ENABLED_FILE = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills_enabled.json")
 
-# Timeout for a skill's executable (seconds).
-_EXEC_TIMEOUT = 60
-
-# name -> {"description", "when_to_use", "path", "executable", "actions", "source", "enabled"}
+# name -> {"description", "when_to_use", "path", "source", "enabled"}
 _REGISTRY: dict[str, dict] = {}
 
 
@@ -96,15 +91,10 @@ def _scan_dir(base: str, source: str, enabled: dict) -> None:
         name = fm.get("name", entry)
         if name in _REGISTRY:
             continue  # earlier source wins
-        exe = fm.get("executable", "")
-        exe_path = os.path.join(skill_dir, exe) if exe else ""
-        actions = [a.strip() for a in fm.get("actions", "").split(",") if a.strip()]
         _REGISTRY[name] = {
             "description": fm.get("description", ""),
             "when_to_use": fm.get("when-to-use", fm.get("when_to_use", "")),
             "path": skill_md,
-            "executable": exe_path,
-            "actions": actions,
             "source": source,
             "enabled": enabled.get(name, True),  # absent => on
         }
@@ -169,7 +159,6 @@ def list_skills() -> list[dict]:
     """Summaries for the UI: name, description, source, runnable, enabled."""
     return [
         {"name": n, "description": m["description"], "source": m.get("source", "builtin"),
-         "runnable": bool(m.get("executable")), "actions": m.get("actions", []),
          "enabled": m.get("enabled", True)}
         for n, m in _REGISTRY.items()
     ]
@@ -211,70 +200,6 @@ def get_body(name: str, args: str = "") -> str:
     body = body.replace("${SKILL_DIR}", os.path.dirname(path))
     body = body.replace("$ARGUMENTS", args)
     return body
-
-
-def has_executable(name: str) -> bool:
-    return bool(_REGISTRY.get(name, {}).get("executable"))
-
-
-def get_actions(name: str) -> list[str]:
-    return _REGISTRY.get(name, {}).get("actions", [])
-
-
-def get_executable_skills() -> list[str]:
-    return [n for n, m in _REGISTRY.items() if m.get("executable")]
-
-
-def _project_data_dir() -> str:
-    """Absolute path to the project's data/ workspace (sibling of skills/)."""
-    return os.path.join(os.path.dirname(SKILLS_DIR), "data")
-
-
-def run_executable(name: str, action: str, params: dict | None = None) -> str:
-    """Run a skill's bundled executable with STRUCTURED args.
-
-    Uses a subprocess argument list (never a shell string), so there is no command
-    string for the model to mis-quote — the reliability win over having the model
-    assemble a `shell` command itself.
-
-    Generic contract: the executable takes `--action <action>` and `--params
-    <json>`, where params is an arbitrary JSON object whose keys are defined by
-    that skill's own SKILL.md (e.g. wind uses inputs/query/begin/end, kronos uses
-    path/inputs/pred_len). The core never interprets the keys — each skill's
-    script validates and consumes its own params. This keeps the registry and the
-    skill tool ignorant of any specific skill.
-    """
-    meta = _REGISTRY.get(name)
-    if not meta or not meta.get("executable"):
-        return f"Error: skill '{name}' has no executable."
-    exe = meta["executable"]
-    if not os.path.isfile(exe):
-        return f"Error: skill executable not found: {exe}"
-
-    cmd = [sys.executable, exe, "--action", action]
-    if params:
-        cmd += ["--params", json.dumps(params, ensure_ascii=False)]
-    # Force the child to emit UTF-8 stdout (its prints contain Chinese). Without
-    # this, a Windows GBK console locale makes the child's print() fail or the
-    # parent's pipe decode crash — both leave the model with empty/garbled output.
-    # Also pass MANO_ALTO_DATA so a skill installed OUTSIDE the repo (an upload in
-    # ~/.mano-alto/skills/) can still locate the project's data/ workspace instead
-    # of guessing from its own path.
-    child_env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
-    child_env.setdefault("MANO_ALTO_DATA", _project_data_dir())
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=_EXEC_TIMEOUT,
-            env=child_env,
-        )
-    except subprocess.TimeoutExpired:
-        return f"Error: skill '{name}' executable timed out ({_EXEC_TIMEOUT}s)"
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
-    if proc.returncode != 0 and not out:
-        return f"Error: skill '{name}' executable failed: {err or 'exit ' + str(proc.returncode)}"
-    return out if out else (err or "(no output)")
 
 
 # Discover on import.

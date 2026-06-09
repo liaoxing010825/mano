@@ -73,8 +73,10 @@ def _cat_guard(command: str) -> str | None:
     name="shell",
     summary="Run a shell command to read, search, and process local files.",
     description=(
-        "Execute a shell command. The working directory is data/, so use relative "
-        "paths such as wind/market/600519_SH_daily.csv.\n"
+        "Execute a shell command. The working directory is ALREADY data/, so use "
+        "paths RELATIVE TO data/ — e.g. wind/market/600519_SH_daily.csv, NOT "
+        "data/wind/market/600519_SH_daily.csv. Do not prefix paths with `data/` "
+        "(that points at a non-existent data/data/) and do not `cd` elsewhere.\n"
         "For reading files efficiently, prefer targeted commands over dumping whole "
         "files: use `ls` to inspect directories, `wc -l` to gauge size, `grep` to "
         "find keywords (ratings, target prices, metrics), and `head`/`tail` to read "

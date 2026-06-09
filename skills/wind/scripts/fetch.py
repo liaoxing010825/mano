@@ -21,10 +21,11 @@ Real-mode implementation status (Phase 2, rolling):
   Mock-only  : moneyflow, financials, dividends, consensus, research_reports
 
 Usage:
-  python fetch.py --action market_data --pairs '[{"name":"贵州茅台","code":"600519.SH"}]'
-  python fetch.py --action valuation   --pairs '[{"name":"洋河股份","code":"002304.SZ"}]'
-  python fetch.py --action realtime    --mode real
-  python fetch.py --action index       --pairs '[{"name":"中证白酒","code":"399997.SZ"}]'
+  python fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
+  python fetch.py valuation   --stock 洋河股份:002304.SZ
+  python fetch.py realtime    --mode real
+  python fetch.py index       --stock 中证白酒:399997.SZ
+  python fetch.py resolve     --query 茅台
 
 Output: one "OK/MISS/ERR ..." line per file, paths relative to data/ (the shell
 cwd), so the agent can read them next with grep/head/cat.
@@ -450,32 +451,41 @@ def run_real(action: str, codes: list, begin: str = "", end: str = "") -> list:
     return [f"Error: real handler missing for action '{action}' (bug — real_impl=True but no dispatch)"]
 
 
+def _parse_stock(token: str) -> dict:
+    """Split a `名:码` token into {name, code}. The model passes pairs without
+    JSON/quotes (e.g. --stock 贵州茅台:600519.SH), so we split on the LAST ':'
+    (codes contain no colon; names shouldn't either)."""
+    name, sep, code = token.rpartition(":")
+    if not sep:  # no colon -> treat whole token as name, empty code (will REJECT)
+        return {"name": token.strip(), "code": ""}
+    return {"name": name.strip(), "code": code.strip()}
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Wind data fetcher (skill: wind)")
-    ap.add_argument("--action", required=True, choices=list(ACTIONS),
-                    help="data type to fetch")
-    ap.add_argument("--params", default="",
-                    help='JSON object of action arguments. Keys this skill reads: '
-                         '"inputs" (list of {"name","code"} pairs, verified against '
-                         'securities.csv), "query" (for resolve), "begin"/"end" '
-                         '(time range, real mode), "mode" (override mock|real).')
+    ap = argparse.ArgumentParser(
+        description="Wind data fetcher (skill: wind)",
+        epilog="Examples:\n"
+               "  fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD\n"
+               "  fetch.py valuation --stock 洋河股份:002304.SZ\n"
+               "  fetch.py resolve --query 茅台",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("action", choices=list(ACTIONS), help="data type to fetch")
+    ap.add_argument("--stock", action="append", default=[], metavar="名:码",
+                    help="a name:code pair, e.g. 贵州茅台:600519.SH. Repeat for "
+                         "multiple stocks. Verified against securities.csv.")
+    ap.add_argument("--query", default="", help="name or code to look up (for resolve)")
+    ap.add_argument("--begin", default="", help="start of time range, e.g. -7TD / 2026-05-01")
+    ap.add_argument("--end", default="", help="end of time range (default today)")
+    ap.add_argument("--mode", default="", choices=["", "mock", "real"],
+                    help="override WIND_MODE (default: env WIND_MODE or mock)")
     args = ap.parse_args()
 
-    try:
-        params = json.loads(args.params) if args.params else {}
-    except json.JSONDecodeError:
-        print("Error: --params must be valid JSON")
-        sys.exit(1)
-    if not isinstance(params, dict):
-        print("Error: --params must be a JSON object")
-        sys.exit(1)
-
-    pairs = params.get("inputs") or []
-    query = params.get("query", "") or ""
-    begin = params.get("begin", "") or ""
-    end = params.get("end", "") or ""
-
-    mode = params.get("mode") or os.environ.get("WIND_MODE", "mock")
+    pairs = [_parse_stock(s) for s in args.stock]
+    query = args.query
+    begin = args.begin
+    end = args.end
+    mode = args.mode or os.environ.get("WIND_MODE", "mock")
     spec = ACTIONS[args.action]
 
     # 'resolve' is a pure lookup, mode-agnostic.
@@ -503,7 +513,8 @@ def main() -> None:
 
     # All other actions require verified (name, code) pairs.
     if not pairs:
-        print('Error: action needs `inputs`, e.g. {"inputs":[{"name":"贵州茅台","code":"600519.SH"}]}')
+        print("Error: this action needs at least one --stock 名:码, "
+              "e.g. --stock 贵州茅台:600519.SH")
         sys.exit(1)
 
     codes, errors = validate_pairs(pairs)

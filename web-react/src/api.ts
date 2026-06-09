@@ -44,8 +44,6 @@ export interface SkillSummary {
   name: string;
   description: string;
   source: "builtin" | "user";
-  runnable: boolean;
-  actions: string[];
   enabled: boolean;
 }
 
