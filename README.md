@@ -208,7 +208,7 @@ kronos 接**通用 OHLCV 标准格式**（`timestamps,open,high,low,close,volume
 kronos 量化技能（与 wind 解耦，check/normalize/predict + 真实推理）、多轮对话、React 网页版、
 会话持久化、语音输入、Skill 广场（启用/停用 + 上传）。
 
-**待补**（详见 `CLAUDE.md` 与 `OPEN_QUESTIONS.md`）：
+**待补**（详见 `CLAUDE.md` 与 `research/OPEN_QUESTIONS.md`）：
 - 评估脚本（test cases + baseline 指标），用于量化 35B 的工具调用能力
 - 长期记忆接入 loop（`data/memory/` 已就绪，尚未在系统提示中启用）
 - ASR 内存优化（见 `research/2026-06-09-asr-memory-audit.md`）与端侧部署方案

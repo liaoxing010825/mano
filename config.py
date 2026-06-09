@@ -29,7 +29,7 @@ API_KEY = (
 #   cloud  : the cloud gateway (Phase 1, default) — qwen3.6-flash
 #   stick  : the on-device Houmo M50 daemon (Phase 2) — local qwen3.6-35b-a3b
 # Both speak the OpenAI-compatible API and do native tool calling, so only the
-# endpoint + model name change. See run-on-stick.md.
+# endpoint + model name change. See research/run-on-stick.md.
 BACKENDS = {
     "cloud": {
         "base_url": "https://llm-gateway.mlamp.cn/v1",
@@ -99,7 +99,7 @@ MAX_REPEAT_CALLS = 3            # max identical consecutive tool calls
 # macOS/Linux the system shell.
 #
 # Alternative (not chosen): a PowerShell-native shell tool — viable if a future
-# model is clearly stronger at PowerShell. See run-on-stick.md "Shell dialect".
+# model is clearly stronger at PowerShell. See research/run-on-stick.md "Shell dialect".
 def _default_shell():
     import shutil
     if os.name == "nt":

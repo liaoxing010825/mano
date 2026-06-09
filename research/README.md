@@ -46,10 +46,18 @@ research/
 
 | 目录 | 内容 |
 | --- | --- |
-| `research/` | **已完成**的研究和实验报告，需要被别人读、被引用、被归档 |
+| `research/` | 研究与工程档案：① 已完成的实验/分析报告（日期命名）② 跨阶段长期文档——`OPEN_QUESTIONS.md`（待决事项 backlog）、`run-on-stick.md`（端侧部署手册） |
 | `scratch/` | 自己用的临时脚本/草稿，**不保证可读**，可随时删 |
-| `docs/` (顶层) | 面向用户/外部的稳定文档 |
 | `CLAUDE.md` / `prompts.py` | 当前生产指令，不放研究 |
+
+> 顶层只保留 `README.md` + `CLAUDE.md`；研究、待办、部署手册统一收在 `research/`。
+
+## 长期文档（非日期归档）
+
+| 文件 | 作用 |
+| --- | --- |
+| [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) | 待决方案 / 未拍板方向的 backlog（研究的入口与索引） |
+| [run-on-stick.md](run-on-stick.md) | Phase 2 端侧（后摩 M50）部署手册（被 `config.py` 引用） |
 
 ## 索引
 
