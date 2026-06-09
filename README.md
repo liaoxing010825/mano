@@ -75,7 +75,8 @@ ASR_AUTOSTART=0 python3 server.py    # 关闭自动 spawn,回到手动模式
 /Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python asr/asr_daemon.py  # 手动起 daemon
 ```
 
-> **热词**:金融专名热词的注入 seam 在 `asr/hotwords.py`(股票名 + 术语),但 torch 路径官方暂不支持,
+> **热词**:金融术语表在用户可编辑的 `asr/hotwords.txt`(每行一个词),股票名自动取自
+> `securities.csv`;注入逻辑在 `asr/hotwords.py`。但 torch 路径官方暂不支持,
 > 当前为 best-effort;冷门正字(如"莎普爱思")建议靠 securities.csv 闭集后处理纠错。
 > 详见 `research/2026-06-09-asr-hotword-and-cross-model.md`。
 

@@ -15,29 +15,44 @@ reliable safety net. See research/2026-06-09-asr-hotword-and-cross-model.md.
 
 This module keeps the whole hotword seam in one file so that, if/when official
 support lands, only build_hotwords()/format_for_model() change — callers
-(asr_daemon._generate) stay untouched.
+(asr_daemon._generate) stay untouched. The jargon vocabulary itself lives in the
+user-editable asr/hotwords.txt (one term per line); stock names load from
+data/wind/securities.csv. Neither requires touching code.
 """
 import csv
 import os
 
-# Static finance jargon. Stock NAMES come from securities.csv (the live universe);
-# this list covers cross-cutting terms a research analyst dictates.
-JARGON = [
-    "北向资金", "一致预期", "目标价", "市盈率", "市净率", "分位", "龙虎榜",
-    "融资融券", "估值", "调味品", "白酒", "净流入", "下修", "上调",
-    "超预期", "建仓", "减持", "股息率", "商誉减值", "可转债",
-]
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+# User-editable jargon list (one term per line, # comments allowed). Stock NAMES
+# come from securities.csv (the live universe); this file covers cross-cutting
+# terms a research analyst dictates. Editable without touching code.
+_JARGON_FILE = os.environ.get("ASR_HOTWORDS_FILE", os.path.join(_HERE, "hotwords.txt"))
 
 # Where stock names are sourced from. Same securities master the wind skill uses.
 _DEFAULT_CSV = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "data", "wind", "securities.csv",
+    os.path.dirname(_HERE), "data", "wind", "securities.csv",
 )
 
 # The official mano-asr CLI prepends this marker to the hotword list
 # (core/.../commands/transcribe.py: ["@"] + words). Kept as a named constant so
 # the convention is explicit and easy to flip if it changes.
 HOTWORD_MARKER = "@"
+
+
+def _load_jargon(path: str) -> list:
+    """Read the editable jargon file: one term per line; '#' starts a comment
+    (whole-line or trailing); blank lines ignored."""
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                term = line.split("#", 1)[0].strip()
+                if term:
+                    out.append(term)
+    except OSError:
+        pass
+    return out
 
 
 def _stock_names(csv_path: str) -> list:
@@ -54,11 +69,12 @@ def _stock_names(csv_path: str) -> list:
 
 
 def build_hotwords(csv_path: str | None = None, extra: list | None = None) -> list:
-    """The hotword vocabulary: stock names (from securities.csv) + jargon
-    (+ optional extra, e.g. a session watchlist), de-duplicated, names first."""
+    """The hotword vocabulary: stock names (from securities.csv) + jargon (from
+    the editable hotwords.txt) + optional extra (e.g. a session watchlist),
+    de-duplicated, names first."""
     csv_path = csv_path or os.environ.get("ASR_HOTWORDS_CSV", _DEFAULT_CSV)
     seen, out = set(), []
-    for w in _stock_names(csv_path) + JARGON + (extra or []):
+    for w in _stock_names(csv_path) + _load_jargon(_JARGON_FILE) + (extra or []):
         if w and w not in seen:
             seen.add(w)
             out.append(w)
