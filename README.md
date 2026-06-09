@@ -55,15 +55,30 @@ QUANT_MODE=kronos python3 server.py
 
 ### 语音输入（ASR）
 
-网页版支持录音转文字。ASR 跟 Kronos 一样跑在独立 torch venv 的常驻 daemon 里（主进程无 torch）：
+网页版支持录音转文字,模型为 **Mano-ASR-0.8B**(= 通义 Fun-ASR-Nano,SenseVoice encoder + Qwen3-0.6B
+LLM-decoder 混合架构),跑在独立 torch venv 里(主进程无 torch)。
+
+**按需生命周期**(不常驻内存):语音是低频功能,daemon 不开机预加载——
+
+- **不用时**:daemon 不存在,占用 **0G**。
+- **点麦克风按钮**:前端 `prewarm` 触发 server 后台 spawn daemon(冷启加载 ~20s),与授权+录音并行,
+  讲完通常已就绪,只感知推理几秒。
+- **空闲 5 分钟**:daemon 自动退出,回到 0G(`ASR_IDLE_TIMEOUT`)。
+- 录音上限 **30s**(前端),避免超长音频顶高内存峰值。
+
+server 转发录音到 daemon(`POST /api/voice/transcribe`)。daemon 用 **bf16** 推理(稳态 ~3G,
+质量与 fp32 无差;见 `research/2026-06-09-asr-memory-audit.md`)。
 
 ```bash
-# 用 torch venv 启动 ASR daemon（默认 127.0.0.1:8799）
-/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python asr/asr_daemon.py
+# 默认 server 会按需自动拉起 daemon,无需手动。调试可手动启动:
+ASR_AUTOSTART=0 python3 server.py    # 关闭自动 spawn,回到手动模式
+/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python asr/asr_daemon.py  # 手动起 daemon
 ```
 
-server 把浏览器录的音频转发给它（`POST /api/voice/transcribe`）。daemon 没起时语音按钮会提示不可用，
-不影响文字提问。模型为 Mano-ASR-0.8B（SenseVoice encoder + Qwen3-0.6B 混合架构）。
+> **热词**:金融专名热词的注入 seam 在 `asr/hotwords.py`(股票名 + 术语),但 torch 路径官方暂不支持,
+> 当前为 best-effort;冷门正字(如"莎普爱思")建议靠 securities.csv 闭集后处理纠错。
+> 详见 `research/2026-06-09-asr-hotword-and-cross-model.md`。
+
 
 ### 云端 / 端侧切换
 

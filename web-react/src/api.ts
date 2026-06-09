@@ -128,6 +128,16 @@ export async function transcribe(blob: Blob): Promise<{ ok: boolean; text?: stri
 }
 
 /**
+ * Fire-and-forget: tell the server to spawn the ASR daemon now, so its ~20s cold
+ * load runs in parallel with the user granting mic access and speaking. Called on
+ * mic-button press. Errors are swallowed — transcribe() will still ensure the
+ * daemon is up as a fallback.
+ */
+export function prewarmVoice(): void {
+  fetch("/api/voice/prewarm", { method: "POST" }).catch(() => {});
+}
+
+/**
  * Stream a chat turn. Calls onEvent for each parsed SSE event.
  * Returns when the stream ends ([DONE]). Pass an AbortSignal to stop.
  */

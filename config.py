@@ -149,9 +149,19 @@ KRONOS_LOOKBACK_MAX = int(os.environ.get("KRONOS_LOOKBACK_MAX", "512"))
 KRONOS_TIMEOUT = int(os.environ.get("KRONOS_TIMEOUT", "180"))  # subprocess timeout (s)
 
 # ========== ASR (voice input) ==========
-# Speech-to-text runs in a preloaded daemon (asr/asr_daemon.py) on the torch venv,
-# since the agent process has no torch/funasr. The web server forwards recorded
-# audio to it. Start the daemon with the venv python; see asr/asr_daemon.py.
+# Speech-to-text runs in a daemon (asr/asr_daemon.py) on the torch venv, since
+# the agent process has no torch/funasr. The web server forwards recorded audio
+# to it. The daemon is NOT resident: the server spawns it on demand (first voice
+# use / mic-button prewarm) and the daemon self-exits after ASR_IDLE_TIMEOUT of
+# no requests — so an unused voice feature costs 0 memory instead of ~3G.
 ASR_DAEMON_URL = os.environ.get("ASR_DAEMON_URL", "http://127.0.0.1:8799")
-ASR_TIMEOUT = int(os.environ.get("ASR_TIMEOUT", "60"))   # forward request timeout (s)
+ASR_PORT = int(os.environ.get("ASR_PORT", "8799"))       # daemon listen port (must match URL)
+ASR_TIMEOUT = int(os.environ.get("ASR_TIMEOUT", "60"))   # transcribe forward timeout (s)
+
+# Daemon lifecycle. The daemon loads in its own torch venv (reuse KRONOS_PYTHON).
+ASR_PYTHON = os.environ.get("ASR_PYTHON", KRONOS_PYTHON)
+ASR_AUTOSTART = os.environ.get("ASR_AUTOSTART", "1") == "1"   # server spawns daemon on demand
+ASR_IDLE_TIMEOUT = int(os.environ.get("ASR_IDLE_TIMEOUT", "300"))  # self-exit after N idle s
+ASR_READY_TIMEOUT = int(os.environ.get("ASR_READY_TIMEOUT", "40"))  # wait for cold load (s)
+
 

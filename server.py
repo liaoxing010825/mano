@@ -19,6 +19,7 @@ Routes:
 import json
 import os
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -36,6 +37,63 @@ PORT = int(os.environ.get("PORT", "8800"))
 # `record` is the persisted session dict (store schema); convo is rehydrated from it.
 _SESSIONS: dict[str, dict] = {}
 _SESSIONS_LOCK = threading.Lock()
+
+# ASR daemon is spawned on demand and self-exits when idle (see asr/asr_daemon.py).
+# We hold the Popen to avoid double-spawning and to clean up at server exit.
+_ASR_LOCK = threading.Lock()
+_ASR_PROC = None  # subprocess.Popen | None
+
+
+def _asr_health(timeout: float = 1.0) -> bool:
+    """True if the ASR daemon answers /health (i.e. is up and loaded)."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{config.ASR_DAEMON_URL}/health", timeout=timeout):
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ensure_asr_daemon(wait_ready: bool) -> bool:
+    """Make sure the ASR daemon is running; spawn it on demand if needed.
+
+    Returns True if the daemon is reachable (loaded). When wait_ready is False
+    (prewarm), returns as soon as the process is spawned — loading continues in
+    the background. When True (transcribe), polls /health until loaded or
+    ASR_READY_TIMEOUT. The daemon self-exits when idle, so this respawns it.
+    """
+    global _ASR_PROC
+    if _asr_health():
+        return True
+    if not config.ASR_AUTOSTART:
+        return False  # caller surfaces a friendly "start the daemon" error
+
+    import subprocess
+    with _ASR_LOCK:
+        # Re-check inside the lock: a concurrent request may have spawned it.
+        if not _asr_health():
+            alive = _ASR_PROC is not None and _ASR_PROC.poll() is None
+            if not alive:
+                env = dict(os.environ)
+                env["ASR_PORT"] = str(config.ASR_PORT)
+                env["ASR_IDLE_TIMEOUT"] = str(config.ASR_IDLE_TIMEOUT)
+                env.setdefault("ASR_LLM_DTYPE", os.environ.get("ASR_LLM_DTYPE", "bf16"))
+                daemon_py = os.path.join(BASE_DIR, "asr", "asr_daemon.py")
+                print(f"[server] spawning ASR daemon: {config.ASR_PYTHON} {daemon_py}", flush=True)
+                _ASR_PROC = subprocess.Popen(
+                    [config.ASR_PYTHON, daemon_py], env=env,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+    if not wait_ready:
+        return True  # spawned; loading in the background (prewarm path)
+    # Wait for cold load (~20s) to finish.
+    deadline = time.monotonic() + config.ASR_READY_TIMEOUT
+    while time.monotonic() < deadline:
+        if _asr_health():
+            return True
+        time.sleep(0.5)
+    return False
+
 
 
 def _get_session(session_id: str | None) -> tuple[str, dict]:
@@ -236,9 +294,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "empty audio"}, status=400)
             return
 
+        # Make sure the (on-demand) daemon is up and loaded before forwarding.
+        if not _ensure_asr_daemon(wait_ready=True):
+            hint = ("ASR daemon not ready. " + (
+                f"It may still be loading (cold start ~20s) — try again. "
+                if config.ASR_AUTOSTART else
+                f"Autostart is off; start it: {config.ASR_PYTHON} asr/asr_daemon.py."))
+            self._send_json({"ok": False, "error": hint}, status=503)
+            return
+
         # Pass the recorder's container ext through to the daemon (default webm).
-        ext = (parse_qs(urlparse(self.path).query).get("ext") or ["webm"])[0]
-        url = f"{config.ASR_DAEMON_URL}/transcribe?ext={ext}"
+        # Forward ext + optional hot flag (?hot=0 disables hotwords, for A/B).
+        qs = parse_qs(urlparse(self.path).query)
+        ext = (qs.get("ext") or ["webm"])[0]
+        hot = (qs.get("hot") or ["1"])[0]
+        url = f"{config.ASR_DAEMON_URL}/transcribe?ext={ext}&hot={hot}"
         req = urllib.request.Request(url, data=audio,
                                      headers={"Content-Type": "application/octet-stream"})
         try:
@@ -248,10 +318,22 @@ class Handler(BaseHTTPRequestHandler):
         except urllib.error.URLError as e:
             self._send_json({"ok": False,
                              "error": f"ASR daemon unreachable at {config.ASR_DAEMON_URL} "
-                                      f"({e}). Start it: python asr/asr_daemon.py (torch venv)."},
+                                      f"({e})."},
                             status=503)
         except Exception as e:  # noqa: BLE001
             self._send_json({"ok": False, "error": f"transcription failed: {e}"}, status=500)
+
+    def _handle_voice_prewarm(self):
+        """Spawn the ASR daemon (if needed) without waiting for the model to load.
+
+        The frontend calls this the instant the mic button is pressed, so the
+        ~20s cold load runs in parallel with the user granting mic access and
+        speaking — by the time they stop, the daemon is usually ready."""
+        started = _ensure_asr_daemon(wait_ready=False)
+        ready = _asr_health()
+        self._send_json({"ok": bool(started),
+                         "status": "ready" if ready else "starting"})
+
 
     def _handle_session_delete(self):
         """Delete a session (file + in-memory). Body JSON: {session_id}."""
@@ -345,6 +427,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/voice/transcribe":
             self._handle_voice_transcribe()
             return
+        if path == "/api/voice/prewarm":
+            self._handle_voice_prewarm()
+            return
         if path == "/api/session/delete":
             self._handle_session_delete()
             return
@@ -420,8 +505,21 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+def _cleanup_asr():
+    """Terminate the spawned ASR daemon at server exit (best-effort; it would
+    otherwise self-exit within ASR_IDLE_TIMEOUT anyway)."""
+    proc = _ASR_PROC
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main():
     import argparse
+    import atexit
+    atexit.register(_cleanup_asr)
     ap = argparse.ArgumentParser(description="mano-alto web server")
     ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND,
                     help="cloud (gateway, default) or stick (on-device M50)")

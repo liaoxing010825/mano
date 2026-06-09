@@ -67,3 +67,4 @@ research/
 | 2026-06-08 | [multi-model-coresidency](2026-06-08-multi-model-coresidency.md) | 尤利西斯 (DESKTOP-EUALFEF) |
 | 2026-06-09 | [asr-memory-audit](2026-06-09-asr-memory-audit.md) | hanning (mac) |
 | 2026-06-09 | [asr-compilation-feasibility](2026-06-09-asr-compilation-feasibility.md) | hanning (mac) |
+| 2026-06-09 | [asr-hotword-and-cross-model](2026-06-09-asr-hotword-and-cross-model.md) | hanning (mac) |

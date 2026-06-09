@@ -1,6 +1,12 @@
 import { useRef, useState } from "react";
 import { IconMic, IconSend, IconStop, IconSpinner } from "../icons";
-import { transcribe } from "../api";
+import { transcribe, prewarmVoice } from "../api";
+
+// Cap voice recording length: voice input is for short commands, not long
+// dictation, and long audio inflates the ASR daemon's peak memory (a 3-min clip
+// pushes it to ~6G vs ~3G for a 30s clip).
+const MAX_RECORD_MS = 30_000;
+
 
 // Turn a getUserMedia failure into an actionable message that tells the user
 // exactly where to fix it (macOS system privacy vs. browser site permission vs.
@@ -56,6 +62,7 @@ export default function Composer({
   const [transcribing, setTranscribing] = useState(false);
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const capTimerRef = useRef<number | null>(null);
 
   function grow() {
     const ta = taRef.current;
@@ -77,6 +84,10 @@ export default function Composer({
       recRef.current?.stop();
       return;
     }
+    // Spawn the ASR daemon now so its ~20s cold load overlaps with the user
+    // granting mic access and speaking. Fire-and-forget; transcribe() ensures it
+    // too. Fired before getUserMedia to win as much overlap as possible.
+    prewarmVoice();
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -89,6 +100,10 @@ export default function Composer({
     recRef.current = rec;
     rec.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data);
     rec.onstop = async () => {
+      if (capTimerRef.current !== null) {
+        clearTimeout(capTimerRef.current);
+        capTimerRef.current = null;
+      }
       stream.getTracks().forEach((t) => t.stop());
       setRecording(false);
       setTranscribing(true);
@@ -109,6 +124,13 @@ export default function Composer({
     };
     rec.start();
     setRecording(true);
+    // Cap recording at 30s: voice input is for short commands, and long audio
+    // balloons the ASR daemon's peak memory. Auto-stop triggers onstop above.
+    capTimerRef.current = window.setTimeout(() => {
+      if (recRef.current && recRef.current.state !== "inactive") {
+        recRef.current.stop();
+      }
+    }, MAX_RECORD_MS);
   }
 
   return (
