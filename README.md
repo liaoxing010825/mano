@@ -2,21 +2,21 @@
 
 一个**文件驱动**的轻量金融研究 Agent。用户用自然语言提问（如"准备茅台、五粮液、洋河的晨会要点"），
 Agent 自主编排工具——把数据下载到本地文件、按需读取分析、调用量化模型、综合成报告。
-支持多轮对话，拿到数据后可以继续追问。
+支持多轮对话与语音输入，拿到数据后可以继续追问。
 
 > **当前阶段**：Phase 1 云端验证。用网关上的 `qwen3.6-flash`（与端侧同架构）跑通 agent loop，
-> 验证可行性。Phase 2 迁移到端侧只需改 `BASE_URL` 一行。
+> 验证 35B 级模型的工具调用 + 长上下文能力。Phase 2 迁移到端侧只需改后端端点。
 
 ---
 
 ## 核心设计
 
-- **文件驱动，不是上下文驱动**：Wind 数据落盘到 `data/`，模型用 shell 按需读取片段，
+- **文件驱动，不是上下文驱动**：数据落盘到 `data/`，模型用 shell 按需读取片段，
   不把大数据塞进上下文。3 只票全套数据进上下文也只占 ~2–6K tokens。
 - **Agent 自主编排**：不预设工作流，模型根据任务和可用工具自己决定调用顺序。
-- **延展性优先**：加工具 = 写一个带 `@register_tool` 的文件；加技能 = 建一个 `SKILL.md`。
-  Agent 主循环零改动。
-- **数据正确性靠工程保证**：量化只对"已取数的文件路径"运行；取数必须用"名称+代码"配对并经
+- **延展性优先**：加工具 = 写一个带 `@register_tool` 的文件；加技能 = 建一个 `SKILL.md`（可附脚本）。
+  Agent 主循环零改动，上传的技能自动被发现。
+- **数据正确性靠工程保证**：量化只对"已取数的文件路径"运行；wind 取数必须用"名称+代码"配对并经
   证券主表校验，杜绝模型记错股票代码。
 
 ---
@@ -36,9 +36,12 @@ python3 agent.py "帮我准备茅台、五粮液、洋河三只票的晨会要�
 # 3b. 命令行多轮 REPL（可连续追问）
 python3 agent.py
 
-# 3c. 网页版（多轮对话 + 流式显示工具步骤 + 会话持久化）
+# 3c. 网页版（多轮对话 + 流式工具步骤 + 会话持久化 + 语音输入 + Skill 广场）
 python3 server.py            # 打开 http://127.0.0.1:8800
 ```
+
+> **网页前端是 React（Vite + Tailwind）**，源码在 `web-react/`，构建产物在 `web/dist/`（不入库）。
+> 改前端后需 `cd web-react && npm install && npm run build`。`server.py` 直接 serve `web/dist`。
 
 默认走 mock 量化信号。要用**真实 Kronos 量化模型**：
 
@@ -49,6 +52,18 @@ QUANT_MODE=kronos python3 server.py
 
 > Kronos 需要一个装了 torch 的独立 venv（Agent 主进程不依赖 torch，通过子进程调用，
 > 见 `CLAUDE.md` 的环境说明）。不配置也能用 mock 模式跑通全流程。
+
+### 语音输入（ASR）
+
+网页版支持录音转文字。ASR 跟 Kronos 一样跑在独立 torch venv 的常驻 daemon 里（主进程无 torch）：
+
+```bash
+# 用 torch venv 启动 ASR daemon（默认 127.0.0.1:8799）
+/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python asr/asr_daemon.py
+```
+
+server 把浏览器录的音频转发给它（`POST /api/voice/transcribe`）。daemon 没起时语音按钮会提示不可用，
+不影响文字提问。模型为 Mano-ASR-0.8B（SenseVoice encoder + Qwen3-0.6B 混合架构）。
 
 ### 云端 / 端侧切换
 
@@ -63,14 +78,14 @@ python3 server.py --backend stick             # 网页版走端侧
 - `cloud`：云端网关 `qwen3.6-flash`（Phase 1，默认）
 - `stick`：端侧 daemon `http://127.0.0.1:8000`，本地 `qwen3.6-35b-a3b`（Phase 2）
 
-两个后端都走 OpenAI 兼容接口 + 原生 tool calling，只换端点和模型名。端侧部署细节见 `run-on-stick.md`。
+两个后端都走 OpenAI 兼容接口 + 原生 tool calling，只换端点和模型名。
 （也可用环境变量 `AGENT_BACKEND=stick`，或 `AGENT_BASE_URL`/`AGENT_MODEL` 精细覆盖。）
 
 ---
 
 ## 能问什么
 
-得益于 wind 技能的 11 类数据，可提问范围覆盖研究员日常：
+得益于 wind 技能的 12 个 action（覆盖行情/财务/研究三类数据），可提问范围覆盖研究员日常：
 
 | 类别 | 示例问题 |
 |------|---------|
@@ -94,40 +109,58 @@ python3 server.py --backend stick             # 网页版走端侧
 ## 架构
 
 ```
-用户提问
+用户提问（文字 / 语音）
   │
   ▼
 Agent Loop (agent.py) ── while-true：调模型 → 有 tool_call 就执行 → 无则输出
   │                       护栏：最大轮次 / 上下文压缩 / 重复调用检测 / 容错
-  ├─ tools/  可执行函数（@register_tool 注册）
+  ├─ tools/  可执行函数（@register_tool 注册，schema 常驻系统提示）
   │    ├─ shell   读文件 / 跑 python / 处理数据（带沙箱 + 大文件 cat 拦截）
-  │    ├─ quant   量化信号：mock 或真实 Kronos（子进程隔离 torch）
-  │    └─ skill   桥接：按需加载/执行某个技能
+  │    └─ skill   唯一的泛化桥：按需加载某技能正文 或 执行其 action
   └─ skills/ 按需加载的能力包（渐进式披露：平时只露名字+描述）
-       └─ wind   取金融数据：SKILL.md（知识）+ fetch.py（可执行，11 个 action）
+       ├─ wind     取金融数据：SKILL.md + scripts/fetch.py（12 个 action）
+       └─ kronos   量化信号：SKILL.md + scripts/（check / normalize / predict）
   │
   ▼
 data/  Agent 工作区（运行时生成，不入库）
    wind/{market,intraday,realtime,index,moneyflow,financials,
          dividends,valuation,reports,consensus}  + securities.csv（名↔码主表）
-   output/   报告产物
-   sessions/ 会话持久化（网页版）
+   processed/ kronos 标准格式 CSV       output/  报告产物
+   sessions/  会话持久化（网页版）       memory/  preferences/history/watchlist（暂未接入 loop）
 ```
 
 ### 工具 vs 技能
 
-- **工具（tool）**：可执行函数，schema 常驻系统提示，始终可见。如 `shell`/`quant`。
+- **工具（tool）**：可执行函数，schema 常驻系统提示，始终可见。当前只有 `shell` 和 `skill` 两个。
 - **技能（skill）**：一份 Markdown 指令（可附带可执行脚本），**渐进式披露**——
-  平时系统提示里只有名字+一行描述（省 token），正文/执行按需触发。如 `wind`。
+  平时系统提示里只有名字+一行描述（省 token），正文/执行按需触发。如 `wind`、`kronos`。
+- `skill` 工具是**唯一的泛化桥**，不认识任何具体技能：`skill(name)` 读正文，
+  `skill(name, action, params)` 跑某 action（`params` 自由 JSON，键由各技能 SKILL.md 定义，校验下沉到各技能脚本）。
+  加新技能（含网页上传）零改 `skill` 工具。
 - 经验法则：**加确定性能力 → 写工具；加"怎么做某事"的知识（可带脚本）→ 写技能。**
 
-### wind 技能的取数与代码安全
+### Skill 广场（启用/停用）
+
+网页版「Skill 广场」以卡片网格列出全部技能，每张卡有全局开关。**停用 = 不注入系统提示**
+（状态写 `~/.mano-alto/skills_enabled.json`，跨重启保留）。开关仅对**新会话**生效。
+也可上传自定义技能（单个 `SKILL.md` 或打包 `.zip`）。
+
+### wind 取数与代码安全
 
 取数走结构化调用，并对股票代码做**强制校验**（大模型对冷门股代码常记错）：
 
-- 不确定代码 → 先 `resolve` 查：`skill(wind, action=resolve, query="茅台")` → 返回 `贵州茅台 / 600519.SH`
+- 不确定代码 → 先 `resolve` 查：`skill(wind, action=resolve, params={query:"茅台"})` → 返回 `贵州茅台 / 600519.SH`
 - 取数 → 传"名称+代码"配对，**两者在证券主表里匹配上才取数**；不匹配则拒绝并回显正确代码，
   让模型自纠正。**错误代码绝不会被用来取数。**
+- mock/real 双模式由 `WIND_MODE` 控制（默认 mock；real 接真实 WindPy）。
+
+### kronos：与 wind 解耦的量化技能
+
+kronos 接**通用 OHLCV 标准格式**（`timestamps,open,high,low,close,volume[,amount]`），不绑 wind：
+
+- `check` 校验某 CSV 是否合格 · `normalize` 任意 OHLCV → 标准格式（落盘 `data/processed/`）· `predict` 出信号
+- 典型链路：`wind.market_data → kronos.normalize → kronos.predict`；或用户自带标准 CSV 直接 `check → predict`
+- mock/kronos 双模式由 `QUANT_MODE` 控制（默认 mock 合成信号；kronos 走 venv 真实推理）
 
 ---
 
@@ -136,14 +169,17 @@ data/  Agent 工作区（运行时生成，不入库）
 | 路径 | 作用 |
 |------|------|
 | `agent.py` | Agent 主循环 + 多轮会话（Conversation 类）；命令行入口 / REPL |
-| `server.py` | 网页后端：标准库 HTTP + SSE 流式，按 session 持久化 |
-| `web/index.html` | 聊天界面：流式工具步骤、Markdown 渲染、会话侧栏、URL 带 sid |
+| `server.py` | 网页后端：标准库 HTTP + SSE 流式，按 session 持久化；转发语音到 ASR daemon |
 | `store.py` | 会话落盘（`data/sessions/{id}.json`），支持重启恢复 |
-| `config.py` | 配置：模型/网关、护栏阈值、Kronos 参数 |
+| `config.py` | 配置：模型/网关、护栏阈值、Kronos / ASR 参数 |
 | `prompts.py` | 系统提示模板（工具/技能清单从注册表注入） |
-| `tools/` | 工具注册表 + shell / quant / skill 三个工具 + Kronos 推理脚本 |
-| `skills/wind/` | wind 技能：`SKILL.md`（WindPy API 知识）+ `fetch.py`（取数脚本） |
+| `tools/` | 工具注册表 + `shell_tool.py` / `skill_tool.py`（仅两个工具） |
+| `skills/wind/` | wind 技能：`SKILL.md`（WindPy 知识）+ `scripts/`（fetch.py + bootstrap） |
+| `skills/kronos/` | kronos 技能：`SKILL.md` + `scripts/`（check/normalize/predict + venv runner） |
+| `asr/asr_daemon.py` | 语音转文字 daemon（torch venv 常驻，主进程通过 HTTP 转发） |
+| `web-react/` | React 前端源码（Vite + Tailwind），构建到 `web/dist/` |
 | `mock/` | mock 数据生成（`setup_mock.py` 调 `setup_extra.py`），可重复生成 |
+| `research/` | 跨机器研究/实验归档（见 `research/README.md`） |
 | `CLAUDE.md` | 给 AI/维护者的详细技术上下文 |
 
 ---
@@ -158,6 +194,8 @@ data/  Agent 工作区（运行时生成，不入库）
 | `AGENT_BASE_URL` | 网关地址 | OpenAI 兼容接口 |
 | `ANTHROPIC_API_KEY` | — | 网关鉴权 key（也兼容 `DASHSCOPE_API_KEY`/`OPENAI_API_KEY`） |
 | `QUANT_MODE` | `mock` | `mock` 固定信号 / `kronos` 真实模型 |
+| `WIND_MODE` | `mock` | `mock` 预生成数据 / `real` 真实 WindPy |
+| `ASR_DAEMON_URL` | `http://127.0.0.1:8799` | 语音转文字 daemon 端点 |
 | `PORT` | `8800` | 网页端口 |
 
 护栏（`config.py`）：最大 20 轮 tool call、上下文上限 30000 tokens、80% 水位触发压缩。
@@ -166,13 +204,14 @@ data/  Agent 工作区（运行时生成，不入库）
 
 ## 现状与待办
 
-**已实现**：agent loop、文件驱动、shell/quant/skill 工具、wind 技能（11 action + 代码校验 + resolve）、
-真实 Kronos 量化、多轮对话、网页版、会话持久化。
+**已实现**：agent loop、文件驱动、shell/skill 工具、wind 技能（12 action + 代码校验 + resolve + real 模式）、
+kronos 量化技能（与 wind 解耦，check/normalize/predict + 真实推理）、多轮对话、React 网页版、
+会话持久化、语音输入、Skill 广场（启用/停用 + 上传）。
 
-**待补**（详见 `CLAUDE.md`）：
+**待补**（详见 `CLAUDE.md` 与 `OPEN_QUESTIONS.md`）：
 - 评估脚本（test cases + baseline 指标），用于量化 35B 的工具调用能力
 - 长期记忆接入 loop（`data/memory/` 已就绪，尚未在系统提示中启用）
-- Phase 2 端侧迁移开关（`TOOL_CALL_MODE` 已预留）
+- ASR 内存优化（见 `research/2026-06-09-asr-memory-audit.md`）与端侧部署方案
 
 ---
 
@@ -180,8 +219,8 @@ data/  Agent 工作区（运行时生成，不入库）
 
 迁移到端侧（后摩算力棒，本地 OpenAI 兼容 daemon）：
 
-1. 改 `AGENT_BASE_URL` 指向 `http://localhost:8000/v1`
+1. `--backend stick`（或 `AGENT_BACKEND=stick`）切到端侧 daemon `http://localhost:8000`
 2. 若 daemon 不支持原生 tool calling，切换 `TOOL_CALL_MODE`（schema 注入提示 + 正则解析）
-3. wind 技能的 `fetch.py` 从 mock 切换到真实 WindPy（`w.wsd/wss/wsi/wsq`）
+3. wind 技能切 `WIND_MODE=real` 接真实 WindPy（`w.wsd/wss/wsi/wsq`）
 
 上层 agent loop 无需改动。
