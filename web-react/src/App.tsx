@@ -5,6 +5,8 @@ import Sidebar from "./components/Sidebar";
 import Composer from "./components/Composer";
 import ToolSteps from "./components/ToolSteps";
 import SkillModal from "./components/SkillModal";
+import References from "./components/References";
+import { extractReferences } from "./references";
 import { IconGrid } from "./icons";
 import {
   listSessions,
@@ -201,6 +203,9 @@ export default function App() {
                     >
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.final}</ReactMarkdown>
                     </div>
+                  )}
+                  {!t.streaming && t.final && !t.error && (
+                    <References refs={extractReferences(t.events)} />
                   )}
                   {t.stats && t.stats.turns !== undefined && (
                     <div className="text-[11px] text-term-faint num mt-2">

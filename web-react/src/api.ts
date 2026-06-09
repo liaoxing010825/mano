@@ -127,6 +127,18 @@ export async function transcribe(blob: Blob): Promise<{ ok: boolean; text?: stri
   return r.json();
 }
 
+// Read a data-workspace file behind a reference citation (jailed to data/).
+export interface FileContent {
+  path: string;
+  content: string;
+  truncated: boolean;
+  bytes: number;
+}
+export async function fetchFile(path: string): Promise<FileContent | { error: string }> {
+  const r = await fetch("/api/file?path=" + encodeURIComponent(path));
+  return r.json();
+}
+
 /**
  * Fire-and-forget: tell the server to spawn the ASR daemon now, so its ~20s cold
  * load runs in parallel with the user granting mic access and speaking. Called on

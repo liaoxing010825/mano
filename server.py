@@ -371,9 +371,53 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "session not found"}, status=404)
             else:
                 self._send_json(record)
+        elif parsed.path == "/api/file":
+            self._handle_file_read(parse_qs(parsed.query))
         else:
             self._send_headers(404, "text/plain; charset=utf-8")
             self.wfile.write(b"not found")
+
+    def _handle_file_read(self, qs: dict):
+        """Read a data-workspace file for the references panel (jailed to data/).
+
+        References are file paths the agent already surfaced in tool results
+        (e.g. wind/market/600519_SH_daily.csv). This lets the UI show the actual
+        source fragment behind a citation. Paths are relative to data/ and any
+        attempt to escape it (.. / absolute / symlink) is rejected. Output is
+        capped so a huge file can't flood the response.
+        """
+        rel = (qs.get("path") or [""])[0]
+        if not rel:
+            self._send_json({"error": "missing path"}, status=400)
+            return
+        data_root = os.path.realpath(config.DATA_DIR)
+        full = os.path.realpath(os.path.join(data_root, rel))
+        if full != data_root and not full.startswith(data_root + os.sep):
+            self._send_json({"error": "path outside data workspace"}, status=403)
+            return
+        if not os.path.isfile(full):
+            self._send_json({"error": "file not found"}, status=404)
+            return
+        max_lines, max_bytes = 200, 60_000
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as f:
+                lines = []
+                for i, line in enumerate(f):
+                    if i >= max_lines:
+                        break
+                    lines.append(line)
+                body = "".join(lines)
+        except OSError as e:  # noqa: BLE001
+            self._send_json({"error": f"read failed: {e}"}, status=500)
+            return
+        truncated = False
+        if len(body) > max_bytes:
+            body = body[:max_bytes]
+            truncated = True
+        total = os.path.getsize(full)
+        self._send_json({"path": rel, "content": body,
+                         "truncated": truncated or (total > len(body.encode("utf-8"))),
+                         "bytes": total})
 
     def _serve_file(self):
         # Prefer the built React app (web/dist/index.html); fall back to the
