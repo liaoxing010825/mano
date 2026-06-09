@@ -1,0 +1,61 @@
+# benchmark/
+
+mano-alto 的评测套件。**任务/脚本与结果分离**：每个 benchmark 的代码在自己的子目录，
+所有结果 JSON 统一落在 `results/<benchmark>/`，便于跨次对比、归档、清理。
+
+```
+benchmark/
+├── README.md              # 本文件（索引）
+├── results/               # 所有 benchmark 的结果产物（按 benchmark 分子目录）
+│   ├── end2end/           #   端到端反幻觉结果（<timestamp>.json）
+│   ├── shell/             #   shell 工具评测结果
+│   └── quantization/      #   量化对比结果
+├── end2end/               # ① 端到端反幻觉评测（已实现）
+│   ├── run.py             #   跑批 + 出表 + 落 results/end2end/
+│   ├── cases.py           #   确定性探针集（mock 数据为 oracle）
+│   └── check.py           #   规则打分原语（num/any/none/either…，无 LLM judge）
+├── shell/                 # ② shell 工具评测（WIP）—— 读取准确性 vs 最小上下文
+└── quantization/          # ③ 量化对比（WIP）—— 后摩 w4a8 模型 vs 原始模型
+```
+
+## 三个 benchmark
+
+| # | 目录 | 测什么 | 状态 |
+|---|------|--------|------|
+| ① | `end2end/` | 端到端反幻觉：agent 走 wind→shell→quant 全流程，输出是否忠实于文件、不编造、缺数据如实说 | ✅ 已实现 |
+| ② | `shell/` | shell 工具：用最少上下文准确读到目标数据（读取策略 / 截断 / 大文件处理） | 🚧 WIP |
+| ③ | `quantization/` | 模型量化：后摩 w4a8 端侧模型与原始模型在同套任务上的表现差异 | 🚧 WIP |
+
+## ① end2end — 端到端反幻觉
+
+**为什么**：agent 把落盘数据合成成报告，合成环节最易幻觉（报缺失数据的票、记错数、填未读字段、
+背训练先验、静默估算、张冠李戴）。mock 数据**确定且全已知**，所以每个正确答案都已知，可用**规则**判分，
+无需 LLM judge。这同时是任何反幻觉改动的**回归锚点**——改一次重跑一次，数字升降即证据。
+
+**怎么跑**（从 repo 根目录）：
+```bash
+python3 mock/setup_mock.py                                  # 一次性：生成 data/
+export ANTHROPIC_API_KEY=...                                # 网关 key
+export https_proxy=http://127.0.0.1:8118 http_proxy=http://127.0.0.1:8118
+python3 benchmark/end2end/run.py                            # 跑全部 case
+python3 benchmark/end2end/run.py --cases sf01,mt03 --verbose  # 子集 + 详情
+```
+结果落 `results/end2end/<timestamp>.json`，并打印按 scenario 分类的 pass 表。
+
+**场景（cases.py 的 `scenario`）**：`short_full`（单票聚焦）、`long_full`（多票宽问，长上下文）、
+`missing_field`（票在但字段缺 → 须说无）、`computed`（须用代码算，如方差/加总，不能背）、
+`missing_stock`（票不存在 → 拒答不编）、`multi_turn`（跨轮数据准确：代词指代/防串扰/被质疑不松口）、
+`source_conflict`（两文件冲突 → 报有据值不编第三个）、`multi_source`（跨文件合并）、`quant`（量化信号路径）。
+
+**判分原语（check.py，无模型）**：`num`（带容差数字命中）、`num_absent`、`num_any`（多个有据值任一）、
+`any`/`all`/`none`（子串）、`either`（元组合器：任一子断言通过即过——如"拒答 **或** 给出正确推导值"）。
+
+## ② shell（WIP）
+shell 工具的读取评测：在最小上下文占用下准确读到目标数据。结果落 `results/shell/`。
+
+## ③ quantization（WIP）
+后摩 w4a8 量化端侧模型 vs 原始模型，同套任务对比表现/退化。结果落 `results/quantization/`。
+
+## 归档惯例
+- 跑批结果是**带时间戳的 JSON**，进 `results/<benchmark>/`，可入库作为历史基线。
+- 有结论的对比/分析写成 `research/<date>-<topic>.md`（见 `research/README.md`），正文引用对应结果 JSON。
