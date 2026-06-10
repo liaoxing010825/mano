@@ -4,6 +4,7 @@ Phase 1 (cloud validation) uses an OpenAI-compatible gateway. Migrating to the
 on-device daemon in Phase 2 means changing BASE_URL only.
 """
 import os
+import sys
 
 # macOS fork-safety: the threaded web server (ThreadingHTTPServer) spawns the
 # Kronos subprocess via fork+exec. On macOS, forking a multithreaded process that
@@ -128,13 +129,15 @@ SHELL_CWD = DATA_DIR
 # kronos = run the real Kronos model via a subprocess in a torch-enabled venv.
 QUANT_MODE = os.environ.get("QUANT_MODE", "mock")
 
-# Kronos lives in its own torch venv; the agent process has no torch, so the
-# kronos skill (skills/kronos/scripts/predict.py) shells out to KRONOS_PYTHON
-# running skills/kronos/scripts/_kronos_runner.py.
-KRONOS_PYTHON = os.environ.get(
-    "KRONOS_PYTHON", "/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python"
+# Kronos runs in the agent's own Python (torch required — no separate venv on
+# this box, where everything is CPU). The kronos skill
+# (skills/kronos/scripts/predict.py) still shells out to KRONOS_PYTHON running
+# _kronos_runner.py to isolate the heavy import. Weights live under
+# KRONOS_DIR/_local_models and are fetched by skills/kronos/scripts/setup.py.
+KRONOS_PYTHON = os.environ.get("KRONOS_PYTHON", sys.executable)
+KRONOS_DIR = os.environ.get(
+    "KRONOS_DIR", os.path.join(os.path.dirname(BASE_DIR), "Kronos")
 )
-KRONOS_DIR = os.environ.get("KRONOS_DIR", "/Users/mlamp/Projects/Kronos")
 KRONOS_TOKENIZER_DIR = os.environ.get(
     "KRONOS_TOKENIZER_DIR",
     os.path.join(KRONOS_DIR, "_local_models", "Kronos-Tokenizer-base"),
@@ -142,7 +145,7 @@ KRONOS_TOKENIZER_DIR = os.environ.get(
 KRONOS_MODEL_DIR = os.environ.get(
     "KRONOS_MODEL_DIR", os.path.join(KRONOS_DIR, "_local_models", "Kronos-small")
 )
-KRONOS_DEVICE = os.environ.get("KRONOS_DEVICE", "mps")   # mps / cuda / cpu
+KRONOS_DEVICE = os.environ.get("KRONOS_DEVICE", "cpu")   # cpu / cuda / mps
 KRONOS_PRED_LEN = int(os.environ.get("KRONOS_PRED_LEN", "5"))   # forecast horizon (days)
 KRONOS_RUNS = int(os.environ.get("KRONOS_RUNS", "3"))          # sampling runs for confidence
 KRONOS_LOOKBACK_MAX = int(os.environ.get("KRONOS_LOOKBACK_MAX", "512"))
