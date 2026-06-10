@@ -62,6 +62,16 @@ ASR_LLM_DTYPE = os.environ.get("ASR_LLM_DTYPE", "bf16")
 print(f"[asr] loading model {MODEL_DIR} on {DEVICE} ...", flush=True)
 _t0 = time.perf_counter()
 import torch  # noqa: E402
+
+# Skip transformers' random weight init. funasr builds the Qwen3-0.6B decoder via
+# AutoModelForCausalLM.from_config(), whose post_init() randomly initializes every
+# parameter on CPU — ~20s for 0.6B on Windows CPU — and then funasr immediately
+# overwrites all of it from model.pt. So the init is pure waste; no-op'ing it cuts
+# cold start from ~30s to ~10s with zero effect on output (verified). (Mac was
+# faster only because it dodged this path; this makes Windows match.)
+from transformers import modeling_utils as _hf_mu  # noqa: E402
+_hf_mu.PreTrainedModel._initialize_weights = lambda self, *a, **k: self
+
 from funasr import AutoModel  # noqa: E402
 
 _model = AutoModel(model=MODEL_DIR, trust_remote_code=False, device=DEVICE, disable_update=True)
