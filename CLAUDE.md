@@ -223,7 +223,7 @@ cd data && QUANT_MODE=mock uv run ../skills/kronos/scripts/predict.py predict --
 
 - **benchmark**（`benchmark/`，任务/脚本与结果分离，见 `benchmark/README.md`）：
   ① `end2end/`——端到端反幻觉评测**已实现**（mock 为 oracle，规则判分无 LLM judge，9 个 scenario）；
-  ② `shell/`——shell 读取准确性 vs 最小上下文（WIP）；③ `quantization/`——后摩 w4a8 vs 原始模型（WIP）。
+  ② `shell/`——shell 读取准确性 vs 最小上下文（WIP）；③ `quantization/`——后摩 w4a8 vs 原始模型（部分完成，继续跑剩下精度验证中）。
 - **memory 未接入 loop**：`data/memory/` 目录和文件已建，但 agent 暂不强制读写（按用户要求先不加）。
 - **shell 是否拆分**：暂不拆。按用户原则——**看 benchmark 结果决定，不主观判定**。tool_trace 已为此埋点。
 - **mock 数据**：行情数值为合成（setup_mock.py 里 `_gen_history` 确定性生成 110 根 + 10 根人工尾部）；
