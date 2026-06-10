@@ -11,6 +11,33 @@ Decoupled from any data source: it consumes a **standard OHLCV CSV**, so it work
 on Wind data, a user's own export, or anything else — as long as the file is in
 (or normalized to) the standard format.
 
+## Requirements
+
+`check` and `normalize` are pure-stdlib and always work. **Real `predict` (kronos
+mode)** additionally needs:
+
+- Python with **torch** (CPU is fine - Kronos runs on CPU here).
+- The **Kronos source** at `config.KRONOS_DIR` (default `../Kronos`, i.e. the
+  `shiyu-coder/Kronos` clone next to this repo).
+- Local **weights** under `KRONOS_DIR/_local_models/` (`Kronos-small` +
+  `Kronos-Tokenizer-base`).
+
+`mock` mode needs none of this.
+
+## Setup
+
+Run once after cloning to install deps + download weights:
+
+```bash
+python skills/kronos/scripts/setup.py
+```
+
+It is idempotent (re-runnable). It checks torch, pip-installs Kronos's light deps,
+downloads `NeoQuasar/Kronos-small` + `NeoQuasar/Kronos-Tokenizer-base` (MIT) into
+`KRONOS_DIR/_local_models/`, and smoke-tests `import model`. torch is **not**
+auto-installed (large/platform-specific) - install it yourself if the script says
+it's missing. Paths come from `config.py`, so setup and the runner always agree.
+
 ## Standard data format (the contract)
 
 A CSV with these columns:
@@ -87,8 +114,11 @@ uv run ${SKILL_DIR}/scripts/predict.py normalize --path my_prices.csv \
 
 - `mock` — deterministic signal derived from the close-price trend in the file.
   Zero dependencies; for testing orchestration without model latency.
-- `kronos` — real Kronos inference in a torch venv (subprocess). Needs the venv
-  and local weights configured in `config.py` (KRONOS_PYTHON / KRONOS_*_DIR).
+- `kronos` — real Kronos inference on CPU (subprocess). Requires one-time
+  **Setup** (see above): torch + Kronos source + local weights. Tunable via env:
+  `KRONOS_DEVICE` (cpu/cuda/mps), `KRONOS_RUNS` (sampling runs for confidence),
+  `KRONOS_PRED_LEN` (forecast horizon, days), `KRONOS_TIMEOUT` (subprocess seconds).
+  All paths live in `config.py`.
 
 `check` and `normalize` are pure-stdlib and mode-independent.
 
@@ -99,6 +129,7 @@ uv run ${SKILL_DIR}/scripts/predict.py normalize --path my_prices.csv \
 ```
 skills/kronos/
 └── scripts/
+    ├── setup.py          # one-time: install deps + download weights + smoke test
     ├── predict.py        # entry: dispatch --action; mock + kronos-subprocess
     ├── check.py          # pure stdlib: validate standard format
     ├── normalize.py      # pure stdlib: arbitrary OHLCV CSV -> standard
