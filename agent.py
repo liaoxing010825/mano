@@ -20,6 +20,7 @@ count); a cheap local estimate is only a fallback before the first request.
 """
 import json
 
+import httpx
 from openai import OpenAI
 
 import config
@@ -36,7 +37,19 @@ from prompts import build_system_prompt
 from skills import get_roster as get_skill_roster
 from tools import dispatch, get_roster, get_schemas, get_tool_names, has_tool
 
-client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+
+def _make_client(api_key: str, base_url: str) -> OpenAI:
+    """Build an OpenAI client that ignores system/env HTTP proxies.
+
+    A local proxy (e.g. Clash on 127.0.0.1:7897, set via the Windows system proxy
+    registry — not env vars) otherwise intercepts calls to the on-device daemon at
+    127.0.0.1:8000 and returns 502. trust_env=False makes httpx connect directly.
+    """
+    return OpenAI(api_key=api_key, base_url=base_url,
+                  http_client=httpx.Client(trust_env=False))
+
+
+client = _make_client(API_KEY, BASE_URL)
 
 
 def set_backend(name: str) -> dict:
@@ -52,7 +65,7 @@ def set_backend(name: str) -> dict:
     config.MODEL = r["model"]
     config.BASE_URL = r["base_url"]
     config.TOOL_CALL_MODE = r["tool_call_mode"]
-    client = OpenAI(api_key=API_KEY, base_url=r["base_url"])
+    client = _make_client(API_KEY, r["base_url"])
     return r
 
 
