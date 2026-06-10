@@ -102,3 +102,65 @@ Claude Code** 才加载该 skill。当前 React 金融终端 UI 是凭其设计�
 - mano-cua skill 之前测试删除功能时被删，需要时可重新上传（源在 `/Users/mlamp/Projects/mano-hybrid-cua`）。
 - 未用的 logo 方向（A/B/C）+ preview.html 暂留在 `web-react/public/logos/`，确定只用 D 后可清理。
 - 旧 `legacy/index.html`（单文件 UI）作回退保留，确认 React 版稳定后可删。
+
+---
+
+## 9. shell tool + skill script 的 robustness（最高优先；开放 skill 广场的前置条件）
+
+**背景**
+2026-06-10 端侧 demo 跑通过程中，端侧 35B 反复出现工具调用失败：`uv not found`、`${SKILL_DIR}`
+反斜杠被 bash 吃成 `C:Users...`、`uv run script.py` 被当可执行 spawn、`--begin -7TD` 被 argparse 当 flag。
+今天逐个打了补丁（详见 [2026-06-10-ondevice-demo-fixes-and-open-items.md](2026-06-10-ondevice-demo-fixes-and-open-items.md)），
+但都是**同一类问题的点状修复**：小模型对「命令该怎么写」不稳，而 shell tool 的执行环境又对写法敏感。
+
+**为什么现在要解决**
+未来 skill 广场（任何人上传自己的 skill）会放大这个问题：调用形式会出现 `uv run` / `python` /
+`python3` / 绝对路径 / 相对路径 / 反斜杠 / 正斜杠 / 带不带 `python` 前缀…**都应该能跑**。
+
+**方案（需调研）**
+- shell tool 加命令规范化层（统一 python 调用、路径正规化、容错相对路径）？
+- **Windows 上 git-bash 可能根本不合适**（反斜杠转义、PATH 与系统不同步、新装的 uv/ffmpeg PATH 不刷新）——
+  评估改用原生 PowerShell/cmd，或给 shell tool 一个受控、跨平台一致的执行环境。
+- `${SKILL_DIR}` 等占位符展开规范要跟 shell 方言绑定（今天 forward-slash 修复是被动适配 bash）。
+- skill 作者契约：是否强制 skill 提供标准 entry（`run.sh` / `entry.py`），而非让模型自己拼命令行。
+- 验收：一批「故意各种写法」的 skill 测例，跑端侧 35B 统计首次成功率。
+
+---
+
+## 10. wind skill 未全量支持 real（mock/real 对齐）
+
+**背景**
+real Wind 仅实现 7/12 action；5 个 mock-only（moneyflow / financials / dividends / research_reports /
+consensus）在 real 模式报 "not currently available"。今天已把它们从 SKILL.md 的 Actions 表/示例/description
+隐藏（防模型误调），但这是回避不是根治。
+
+**方案**
+让 real 跟 mock 对齐：照 `fetch.py` 的 `_real_market_data` + 「Adding an unimplemented action」区的
+wsd/wss 字段模板补实现。当前 7 个 real action 已够 demo + 量化（market_data→normalize→kronos 不依赖这 5 个），
+故非阻塞。
+
+---
+
+## 11. sys prompt 仍有未通用化的地方（以后不限于 financial assistant）
+
+**背景**
+今天把身份（`financial research assistant`）和 Output 段通用化了，但 `prompts.py` 的 **Data integrity 段
+仍是金融语境**（举例「Wind is not connected」「the table only has N stocks」「不要估算 unavailable 的股价」）。
+
+**方案**
+产品若扩展到非金融域，需通读 `prompts.py` + `CLAUDE.md` + 各 `SKILL.md`，找出所有「假设是金融助手」
+的硬编码并抽象。与 `prompts.py` 顶部的设计哲学（「do NOT prescribe a fixed workflow」）一致。
+
+---
+
+## 12. 统一的 setup 策略（给用户的一键部署）
+
+**背景**
+当前各组件 setup 各自为政：kronos 有 `setup.py`；ASR 靠 config 自动探测 + 手动装 ffmpeg；tcim_lite 要
+MSVC 编译；模型权重有的 git-lfs vendor、有的 HF 下、有的本地 .hmm。用户视角太碎。
+
+**方案**
+设计统一 setup，覆盖：各模型（35B .hmm / Kronos / Mano-ASR）的路径与调用方式、各依赖
+（torch / funasr / uv / ffmpeg / tcim_lite + MSVC）、各服务的拉起方式。理想 `setup.py --all` 或分步引导：
+检测缺什么 → 装什么 → 配什么路径 → 落到 config。可参考 mano-cua 的 install 声明思路，但 mano-alto 是
+源码 + 多模型多依赖，复杂得多。

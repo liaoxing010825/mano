@@ -71,4 +71,4 @@ research/
 | 2026-06-10 | [quantization-tau3-airline-telecom](2026-06-10-quantization-tau3-airline-telecom.md) | 廖星 (DESKTOP-EUALFEF + mac_lx) |
 | 2026-06-10 | [hallucination-benchmark](2026-06-10-hallucination-benchmark.md) | hanning (mac) |
 | 2026-06-10 | [skill-creator-research](2026-06-10-skill-creator-research.md) | hanning (mac) |
-| 2026-06-10 | [ondevice-demo-fixes-and-open-items](2026-06-10-ondevice-demo-fixes-and-open-items.md) | 尤利西斯 (DESKTOP-EUALFEF) |
+| 2026-06-10 | [ondevice-demo-fixes-and-open-items](2026-06-10-ondevice-demo-fixes-and-open-items.md) | 墨丘利 (DESKTOP-MERCURY) |

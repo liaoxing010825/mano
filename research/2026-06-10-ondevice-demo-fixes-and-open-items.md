@@ -1,8 +1,8 @@
 # 端侧 demo 跑通 — 1.3 全栈 + skill/ASR/归档修复 与遗留项
 
 - **Date**: 2026-06-10 GMT+8
-- **Author**: 尤利西斯 (DESKTOP-EUALFEF)
-- **Machine**: 端侧 DESKTOP-EUALFEF（后摩 M50 24GB / LQ50-24GB）
+- **Author**: 墨丘利 (DESKTOP-MERCURY)
+- **Machine**: 端侧 DESKTOP-MERCURY（后摩 M50 24GB / LQ50-24GB）
 - **Status**: verified（端到端 real wind + real kronos + 端侧 35B 跑通；多项遗留待优化）
 - **Related**:
   - 改动分支（本地，未合 main）：`chore/trim-kronos-description`（含 6 个分主题 commit）
