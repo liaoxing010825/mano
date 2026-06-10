@@ -124,7 +124,7 @@ export default function App() {
               next[next.length - 1] = {
                 ...next[next.length - 1],
                 final: ev.text,
-                stats: { turns: ev.turns, tool_calls: ev.tool_calls, peak_tokens: ev.peak_tokens },
+                stats: { turns: ev.turns, tool_calls: ev.tool_calls, peak_tokens: ev.peak_tokens, timings: ev.timings },
                 streaming: false,
               };
               return next;
@@ -211,6 +211,17 @@ export default function App() {
                     <div className="text-[11px] text-term-faint num mt-2">
                       轮次 {t.stats.turns} · 工具调用 {t.stats.tool_calls} · 上下文峰值{" "}
                       {t.stats.peak_tokens} tokens
+                      {t.stats.timings && (t.stats.timings.decode_tps || t.stats.timings.prefill_tps) && (
+                        <>
+                          {" · "}
+                          prefill {Math.round(t.stats.timings.prefill_tps ?? 0)} tok/s
+                          {" · "}
+                          decode {Math.round(t.stats.timings.decode_tps ?? 0)} tok/s
+                          {t.stats.timings.ttft_ms != null && (
+                            <> · 首字 {Math.round(t.stats.timings.ttft_ms)} ms</>
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

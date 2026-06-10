@@ -17,10 +17,17 @@ export interface ToolEvent {
   turn?: number;
 }
 
+export interface Timings {
+  prefill_tps?: number;
+  decode_tps?: number;
+  ttft_ms?: number;
+}
+
 export interface TurnStats {
   turns?: number;
   tool_calls?: number;
   peak_tokens?: number;
+  timings?: Timings | null;
 }
 
 export interface Turn {
@@ -53,7 +60,7 @@ export type ChatEvent =
   | { type: "tool_call"; tool: string; args: string; turn: number }
   | { type: "tool_result"; tool: string; result: string; turn: number }
   | { type: "compaction"; tokens: number }
-  | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: unknown }
+  | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null }
   | { type: "error"; text: string };
 
 export async function listSessions(): Promise<SessionSummary[]> {
