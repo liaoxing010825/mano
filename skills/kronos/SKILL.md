@@ -1,6 +1,6 @@
 ---
 name: kronos
-description: Run the Kronos quant model on standardized OHLCV price data to get a bullish/neutral/bearish trading signal with confidence. Use this skill WHENEVER the user wants a quant signal, price forecast, model-based trading view, or "what does the model say" on a stock — it works on ANY OHLCV time series (timestamps,open,high,low,close,volume[,amount]), not only Wind data. Also validates raw price files (check) and standardizes them into Kronos format (normalize). Reach for it even if the user does not say "Kronos" by name.
+description: Run the Kronos quant model on standardized OHLCV price data to get a bullish/neutral/bearish trading signal with confidence. Use this skill WHENEVER the user wants a quant signal, price forecast, or model-based trading view.
 ---
 
 # Kronos
