@@ -520,6 +520,13 @@ class Handler(BaseHTTPRequestHandler):
         final_text = ""
         stats = {}
         with session["lock"]:
+            # Archive the session the moment the task starts: open a placeholder
+            # turn and persist now, so it appears in /api/sessions immediately and
+            # survives a mid-turn crash. update_turn() overwrites this same turn.
+            try:
+                store.start_turn(record, message)
+            except Exception:  # noqa: BLE001 - never let persistence break the response
+                pass
             try:
                 for event in convo.send(message):
                     if event["type"] == "final":
@@ -533,17 +540,27 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         turn_events.append(event)
                     self._sse(json.dumps(event, ensure_ascii=False))
+                    # Incremental archive at each completed tool call.
+                    if event["type"] == "tool_result":
+                        try:
+                            store.update_turn(record, events=turn_events,
+                                              final=final_text, stats=stats,
+                                              messages=convo.messages,
+                                              peak_tokens=convo.peak_tokens)
+                        except Exception:  # noqa: BLE001
+                            pass
             except Exception as e:  # noqa: BLE001
                 self._sse(json.dumps({"type": "error", "text": str(e)}))
-            else:
-                # Persist the completed turn.
-                try:
-                    store.append_turn(record, user=message, events=turn_events,
-                                      final=final_text, stats=stats,
-                                      messages=convo.messages,
-                                      peak_tokens=convo.peak_tokens)
-                except Exception:  # noqa: BLE001 - never let persistence break the response
-                    pass
+            # Final overwrite of the in-progress turn (complete events + final +
+            # stats). Runs whether the loop finished cleanly or raised, so a
+            # partial turn still records what it got.
+            try:
+                store.update_turn(record, events=turn_events,
+                                  final=final_text, stats=stats,
+                                  messages=convo.messages,
+                                  peak_tokens=convo.peak_tokens)
+            except Exception:  # noqa: BLE001 - never let persistence break the response
+                pass
         self._sse("[DONE]")
 
     def _sse(self, data: str):

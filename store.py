@@ -112,6 +112,39 @@ def append_turn(session: dict, user: str, events: list, final: str, stats: dict,
     save_session(session)
 
 
+def start_turn(session: dict, user: str) -> None:
+    """Open a new turn and persist immediately, so a session is archived the
+    moment its task starts (not only after the whole turn finishes).
+
+    Appends a placeholder turn (final/events empty); update_turn() then overwrites
+    this same last turn as work progresses — so one turn stays one record."""
+    if not session.get("title"):
+        session["title"] = (user[:40] + "…") if len(user) > 40 else user
+    session["turns"].append({
+        "user": user,
+        "events": [],
+        "final": "",
+        "stats": {},
+    })
+    save_session(session)
+
+
+def update_turn(session: dict, events: list, final: str, stats: dict,
+                messages: list, peak_tokens: int) -> None:
+    """Overwrite the in-progress (last) turn and persist. Called at each tool
+    result for incremental archiving, and once more at turn end with the final
+    answer. Expects a prior start_turn (falls back to appending if none)."""
+    patch = {"events": events, "final": final, "stats": stats}
+    if session.get("turns"):
+        session["turns"][-1].update(patch)
+    else:  # defensive: no open turn — shouldn't happen after start_turn
+        patch["user"] = ""
+        session["turns"].append(patch)
+    session["messages"] = messages
+    session["peak_tokens"] = peak_tokens
+    save_session(session)
+
+
 def list_sessions() -> list[dict]:
     """Return session summaries (no messages/turns bodies), newest first."""
     _ensure_dir()
