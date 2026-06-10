@@ -15,7 +15,7 @@ itself — read the files afterward with `shell` (head/tail/grep).
 Run the script via `shell` (the shell cwd is already `data/`):
 
 ```bash
-uv run ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
+uv run python ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
 ```
 
 - The action is the first argument: `market_data`, `valuation`, `consensus`, etc.
@@ -23,7 +23,7 @@ uv run ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH 
 - Each stock is a `--stock 名:码` pair (canonical full name, colon, code). Repeat
   `--stock` for several stocks:
   ```bash
-  uv run ${SKILL_DIR}/scripts/fetch.py valuation --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ
+  uv run python ${SKILL_DIR}/scripts/fetch.py valuation --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ
   ```
 - Then read what it wrote:
   ```bash
@@ -33,7 +33,7 @@ uv run ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH 
 When unsure of a code, resolve it first (no `--stock` needed):
 
 ```bash
-uv run ${SKILL_DIR}/scripts/fetch.py resolve --query 茅台
+uv run python ${SKILL_DIR}/scripts/fetch.py resolve --query 茅台
 # → 贵州茅台 / 600519.SH
 ```
 
@@ -74,11 +74,11 @@ Accepted formats:
   - `RYF` = start of this year, `LYE` = end of last year, `""` = today
 
 Examples:
-- "Last 7 trading days" → `begin="-7TD"`
-- "Last 30 trading days" → `begin="-30TD"` (**not** `-1M` — `-1M` is ~22 trading days)
-- "Last calendar month" → `begin="-1M"` (only when the user literally means month, not "30 days")
-- "Year-to-date" → `begin="RYF"`
-- Specific range → `begin="2026-05-01" end="2026-05-31"`
+- "Last 7 trading days" → `--begin -7TD`
+- "Last 30 trading days" → `--begin -30TD` (**not** `-1M` — `-1M` is ~22 trading days)
+- "Last calendar month" → `--begin -1M` (only when the user literally means month, not "30 days")
+- "Year-to-date" → `--begin RYF`
+- Specific range → `--begin 2026-05-01 --end 2026-05-31`
 
 If omitted, defaults are per-action (last 60 trading days for daily series,
 today's full session for intraday).

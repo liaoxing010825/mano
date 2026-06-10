@@ -246,7 +246,13 @@ def get_body(name: str, args: str = "") -> str:
     path = meta["path"]
     with open(path, "r", encoding="utf-8") as f:
         _, body = _parse_frontmatter(f.read())
-    body = body.replace("${SKILL_DIR}", os.path.dirname(path))
+    # The shell tool runs commands through bash on every platform (see
+    # config.SHELL_EXECUTABLE), so ${SKILL_DIR} must expand to a bash-safe path.
+    # A native Windows path (C:\Users\...) would have its backslashes eaten as
+    # escapes ("C:Usersmlamp..."), so emit forward slashes — valid for both bash
+    # and Python/uv on Windows.
+    skill_dir = os.path.dirname(path).replace("\\", "/")
+    body = body.replace("${SKILL_DIR}", skill_dir)
     body = _substitute_arguments(body, args, meta.get("argument_names", []))
     return body
 

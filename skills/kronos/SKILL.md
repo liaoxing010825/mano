@@ -69,8 +69,8 @@ Run via `shell` (cwd is already `data/`). The action is the first argument:
 
 **You already have standard data** (or want to verify):
 ```bash
-uv run ${SKILL_DIR}/scripts/predict.py check --path processed/600519_SH_daily_kronos.csv
-uv run ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv
+uv run python ${SKILL_DIR}/scripts/predict.py check --path processed/600519_SH_daily_kronos.csv
+uv run python ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv
 ```
 
 **Starting from Wind data** (decoupled chain):
@@ -78,15 +78,15 @@ uv run ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed
 # 1. fetch with the wind skill first (load it: skill(name="wind")) →
 #    wind/market/600519_SH_daily.csv
 # 2. normalize that file to the Kronos standard
-uv run ${SKILL_DIR}/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv
+uv run python ${SKILL_DIR}/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv
 #    → WROTE processed/600519_SH_daily_kronos.csv
 # 3. predict on the standardized file
-uv run ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv
+uv run python ${SKILL_DIR}/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv
 ```
 
 For several stocks, repeat the `--code X --path Y` pair (same order):
 ```bash
-uv run ${SKILL_DIR}/scripts/predict.py predict \
+uv run python ${SKILL_DIR}/scripts/predict.py predict \
   --code 600519.SH --path processed/600519_SH_daily_kronos.csv \
   --code 002304.SZ --path processed/002304_SZ_daily_kronos.csv
 ```
@@ -104,7 +104,7 @@ text like:
 recognized (e.g. Chinese headers), pass an explicit mapping as `src=std` pairs:
 
 ```bash
-uv run ${SKILL_DIR}/scripts/predict.py normalize --path my_prices.csv \
+uv run python ${SKILL_DIR}/scripts/predict.py normalize --path my_prices.csv \
   --mapping 日期=timestamps,开盘=open,最高=high,最低=low,收盘=close,成交量=volume
 ```
 

@@ -461,6 +461,27 @@ def _parse_stock(token: str) -> dict:
     return {"name": name.strip(), "code": code.strip()}
 
 
+def _coalesce_dash_values(argv: list) -> list:
+    """Let `--begin -7TD` work, not just `--begin=-7TD`.
+
+    argparse treats a value starting with '-' (e.g. -7TD, -1M) as another option,
+    so space-separated `--begin -7TD` fails with a usage error. Rewrite
+    `--begin X` / `--end X` to `--begin=X` so both forms work — the on-device
+    model tends to write the space form from habit and would otherwise retry
+    several times before guessing the '=' form."""
+    out = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("--begin", "--end") and i + 1 < len(argv):
+            out.append(f"{tok}={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(tok)
+            i += 1
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description="Wind data fetcher (skill: wind)",
@@ -479,7 +500,7 @@ def main() -> None:
     ap.add_argument("--end", default="", help="end of time range (default today)")
     ap.add_argument("--mode", default="", choices=["", "mock", "real"],
                     help="override WIND_MODE (default: env WIND_MODE or mock)")
-    args = ap.parse_args()
+    args = ap.parse_args(_coalesce_dash_values(sys.argv[1:]))
 
     pairs = [_parse_stock(s) for s in args.stock]
     query = args.query
