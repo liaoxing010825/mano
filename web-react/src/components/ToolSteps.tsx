@@ -4,7 +4,7 @@ import type { ToolEvent } from "../api";
 // Render a turn's tool activity as a compact, terminal-style timeline.
 // Pairs each tool_call with its following tool_result; compaction shown inline.
 function shortArgs(raw?: string): { label: string; args: string } {
-  // skill(...) shows as "{name}-skill(...)" with name lifted out of args.
+  // Compact the JSON args onto one line; fall back to the raw string.
   if (!raw) return { label: "", args: "" };
   try {
     const o = JSON.parse(raw);
@@ -22,21 +22,8 @@ function Step({ ev, result }: { ev: ToolEvent; result?: string }) {
     );
   }
   // tool_call (+ optional paired result)
-  let name = ev.tool || "tool";
-  let argStr = shortArgs(ev.args).args;
-  if (ev.tool === "skill" && ev.args) {
-    try {
-      const o = JSON.parse(ev.args);
-      if (o.name) {
-        name = `${o.name}-skill`;
-        const rest = { ...o };
-        delete rest.name;
-        argStr = JSON.stringify(rest);
-      }
-    } catch {
-      /* keep */
-    }
-  }
+  const name = ev.tool || "tool";
+  const argStr = shortArgs(ev.args).args;
   const isErr = result?.startsWith("Error") || result?.startsWith("REJECT") || result?.startsWith("MISS");
   return (
     <div className="border-l-2 border-term-border pl-3 py-0.5">

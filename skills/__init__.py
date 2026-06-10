@@ -8,7 +8,9 @@ commands documented in that body. See registry.py for the loading mechanics.
 """
 from skills.registry import (  # noqa: F401
     USER_SKILLS_DIR,
+    any_enabled_takes_args,
     delete_user_skill,
+    get_argument_hint,
     get_body,
     get_roster,
     get_skill_names,
@@ -21,7 +23,9 @@ from skills.registry import (  # noqa: F401
 
 __all__ = [
     "USER_SKILLS_DIR",
+    "any_enabled_takes_args",
     "delete_user_skill",
+    "get_argument_hint",
     "get_body",
     "get_roster",
     "get_skill_names",

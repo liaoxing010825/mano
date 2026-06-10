@@ -1,16 +1,30 @@
 """skill tool — the one bridge between the model and the skill system.
 
-This mirrors Claude Code's Skill tool: a single `skill` tool that takes just a
-`name` (+ optional free-form `args`). Invoking a skill INJECTS its SKILL.md body
-into the conversation (progressive disclosure) — the model then reads those
-instructions and runs any bundled scripts itself via the `shell` tool, using the
-commands documented in the SKILL.md. There is no structured action/params RPC:
-the runtime never dispatches "actions". This matches how the model is trained to
-think about skills, so it calls the tool correctly.
+This mirrors Claude Code's Skill tool: a single `skill` tool that takes a `name`
+(+ optional `args`). Invoking a skill INJECTS its SKILL.md body into the
+conversation (progressive disclosure) — the model then reads those instructions
+and runs any bundled scripts itself via the `shell` tool, using the commands
+documented in the SKILL.md. There is no structured action/params RPC: the runtime
+never dispatches "actions". This matches how the model is trained to think about
+skills, so it calls the tool correctly.
+
+The `args` parameter follows Claude Code's argument model: a skill declares an
+`argument-hint` in its frontmatter, which is shown in the roster so the model
+knows — before invoking — whether/what to pass; args substitute into the body's
+$ARGUMENTS / $name placeholders. When NO enabled skill declares an argument-hint,
+the `args` parameter is omitted from the schema entirely, so the model is never
+offered an argument it cannot meaningfully fill (avoids junk like
+args="贵州茅台 600519.SH").
 
 Adding a new skill (built-in or uploaded) requires NO change to this file.
 """
-from skills import get_body, get_roster, get_skill_names, has_skill
+from skills import (
+    any_enabled_takes_args,
+    get_body,
+    get_roster,
+    get_skill_names,
+    has_skill,
+)
 from tools.registry import register_tool
 
 
@@ -23,35 +37,41 @@ def _build_description() -> str:
         "Calling skill(name=...) returns that skill's full instructions (its "
         "SKILL.md). Read them, then follow them — typically by running the "
         "skill's bundled scripts with the `shell` tool, using the exact commands "
-        "the instructions give. Pass optional free-form `args` if the skill's "
-        "docs ask for them.",
-        "",
-        "Available skills:",
-        get_roster() or "(none)",
+        "the instructions give.",
     ]
+    if any_enabled_takes_args():
+        lines.append(
+            "Only pass `args` when the skill is listed with an (args: ...) hint "
+            "below; most skills take no args and you should omit it."
+        )
+    lines += ["", "Available skills:", get_roster() or "(none)"]
     return "\n".join(lines)
+
+
+def _build_parameters() -> dict:
+    props = {
+        "name": {
+            "type": "string",
+            "description": "The skill to load. Available: " + ", ".join(get_skill_names()),
+        },
+    }
+    # Only offer `args` if some enabled skill actually declares an argument-hint.
+    if any_enabled_takes_args():
+        props["args"] = {
+            "type": "string",
+            "description": "Optional. Only for skills shown with an (args: <hint>) "
+                           "marker in the list above — pass values in that hint's "
+                           "shape (substituted into the skill's $ARGUMENTS / $name "
+                           "placeholders). Omit for skills with no args hint.",
+        }
+    return {"type": "object", "properties": props, "required": ["name"]}
 
 
 @register_tool(
     name="skill",
     summary="Load a skill's instructions (then follow them, running its scripts via shell).",
     description=_build_description(),
-    parameters={
-        "type": "object",
-        "properties": {
-            "name": {
-                "type": "string",
-                "description": "The skill to load. Available: " + ", ".join(get_skill_names()),
-            },
-            "args": {
-                "type": "string",
-                "description": "Optional free-form arguments passed into the skill's "
-                               "instructions (substituted for $ARGUMENTS). Omit unless "
-                               "the skill's docs call for it.",
-            },
-        },
-        "required": ["name"],
-    },
+    parameters=_build_parameters(),
 )
 def tool_skill(args: dict) -> str:
     name = args.get("name", "")

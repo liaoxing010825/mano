@@ -20,6 +20,7 @@ runtime stays minimal.
 """
 import json
 import os
+import re
 
 SKILLS_DIR = os.path.dirname(os.path.abspath(__file__))
 # User-installed skills (uploaded via the web UI) live outside the repo so they
@@ -91,9 +92,16 @@ def _scan_dir(base: str, source: str, enabled: dict) -> None:
         name = fm.get("name", entry)
         if name in _REGISTRY:
             continue  # earlier source wins
+        # Argument metadata (mirrors Claude Code): `argument-hint` is shown to the
+        # model BEFORE it invokes the skill (so it knows whether/what to pass as
+        # args); `arguments` names positional args for $name substitution.
+        arg_names = [a for a in (fm.get("arguments", "") or "").replace(",", " ").split()
+                     if a and not a.isdigit()]
         _REGISTRY[name] = {
             "description": fm.get("description", ""),
             "when_to_use": fm.get("when-to-use", fm.get("when_to_use", "")),
+            "argument_hint": fm.get("argument-hint", fm.get("argument_hint", "")),
+            "argument_names": arg_names,
             "path": skill_md,
             "source": source,
             "enabled": enabled.get(name, True),  # absent => on
@@ -169,11 +177,12 @@ def has_skill(name: str) -> bool:
 
 
 def get_roster() -> str:
-    """One-line-per-skill roster for the system prompt (names + descriptions only).
+    """One-line-per-skill roster for the system prompt.
 
-    Only ENABLED skills are listed — this is the injection gate behind the
-    marketplace toggles. Returns empty string when none are enabled, so the
-    prompt can omit the section entirely.
+    Each line is `- name: description [(use when: ...)] [(args: hint)]`. The
+    argument-hint is included so the model knows — BEFORE invoking — whether a
+    skill takes args and in what shape (mirrors Claude Code). Only ENABLED skills
+    are listed (the marketplace gate); empty string when none are enabled.
     """
     lines = []
     for name, meta in _REGISTRY.items():
@@ -182,23 +191,63 @@ def get_roster() -> str:
         desc = meta["description"]
         if meta["when_to_use"]:
             desc = f"{desc} (use when: {meta['when_to_use']})"
+        if meta.get("argument_hint"):
+            desc = f"{desc} (args: {meta['argument_hint']})"
         lines.append(f"- {name}: {desc}")
     return "\n".join(lines)
+
+
+def get_argument_hint(name: str) -> str:
+    return _REGISTRY.get(name, {}).get("argument_hint", "")
+
+
+def any_enabled_takes_args() -> bool:
+    """True if any ENABLED skill declares an argument-hint. When none do, the
+    skill tool can drop the `args` parameter entirely so the model is never even
+    offered something it can't use."""
+    return any(m.get("argument_hint") for m in _REGISTRY.values()
+               if m.get("enabled", True))
+
+
+def _substitute_arguments(body: str, args: str, arg_names: list) -> str:
+    """Substitute argument placeholders in a skill body (mirrors Claude Code).
+
+    Supports $name (positional, by frontmatter `arguments` order), $ARGUMENTS[i]
+    and $i (indexed), and $ARGUMENTS (the full string). If args was given but the
+    body has NO placeholder, append it as a trailing line so the model still sees
+    what it passed (instead of silently dropping it).
+    """
+    if not args:
+        return body.replace("$ARGUMENTS", "")
+    parts = args.split()
+    original = body
+    for i, nm in enumerate(arg_names):
+        val = parts[i] if i < len(parts) else ""
+        body = re.sub(rf"\${re.escape(nm)}(?![\[\w])", val, body)
+    body = re.sub(r"\$ARGUMENTS\[(\d+)\]",
+                  lambda m: parts[int(m.group(1))] if int(m.group(1)) < len(parts) else "", body)
+    body = re.sub(r"\$(\d+)(?!\w)",
+                  lambda m: parts[int(m.group(1))] if int(m.group(1)) < len(parts) else "", body)
+    body = body.replace("$ARGUMENTS", args)
+    if body == original:  # no placeholder consumed the args — surface them anyway
+        body = f"{body}\n\nARGUMENTS: {args}"
+    return body
 
 
 def get_body(name: str, args: str = "") -> str:
     """Load a skill's full body on demand (the progressive-disclosure step).
 
-    Substitutes ${SKILL_DIR} and $ARGUMENTS so a skill can reference its own
-    bundled files and the caller's arguments.
+    Substitutes ${SKILL_DIR} (the skill's own dir) and the argument placeholders
+    ($name / $ARGUMENTS / $i — see _substitute_arguments).
     """
     if name not in _REGISTRY:
         return f"Error: skill '{name}' not found. Available: {get_skill_names()}"
-    path = _REGISTRY[name]["path"]
+    meta = _REGISTRY[name]
+    path = meta["path"]
     with open(path, "r", encoding="utf-8") as f:
         _, body = _parse_frontmatter(f.read())
     body = body.replace("${SKILL_DIR}", os.path.dirname(path))
-    body = body.replace("$ARGUMENTS", args)
+    body = _substitute_arguments(body, args, meta.get("argument_names", []))
     return body
 
 
