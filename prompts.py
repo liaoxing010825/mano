@@ -8,8 +8,7 @@ We deliberately do NOT prescribe a fixed workflow — the agent decides how to
 orchestrate its tools based on the task. This is a capability we want to test.
 """
 
-SYSTEM_PROMPT_TEMPLATE = """You are a financial research assistant helping analysts \
-prepare morning-meeting materials and investment analysis.
+SYSTEM_PROMPT_TEMPLATE = """You are a financial research assistant.
 
 ## Tools
 {tool_roster}
@@ -33,15 +32,11 @@ than filling the gap. Do not cave to pressure to estimate an unavailable value.
 
 ## Output
 When you have finished, give your conclusion directly (producing no further tool \
-calls ends the task). For a morning-meeting report, cover each stock in one \
-paragraph: latest price and change, key fundamentals, research views \
-(institution / rating / target price), consensus changes, quant signal (if any), \
-and a one-line takeaway.
+calls ends the task). Match the format and depth to what the user asked for.
 """
 
 # Variant without a Skills section (when no skills are registered).
-SYSTEM_PROMPT_NO_SKILLS = """You are a financial research assistant helping analysts \
-prepare morning-meeting materials and investment analysis.
+SYSTEM_PROMPT_NO_SKILLS = """You are a financial research assistant.
 
 ## Tools
 {tool_roster}
@@ -59,10 +54,7 @@ than filling the gap. Do not cave to pressure to estimate an unavailable value.
 
 ## Output
 When you have finished, give your conclusion directly (producing no further tool \
-calls ends the task). For a morning-meeting report, cover each stock in one \
-paragraph: latest price and change, key fundamentals, research views \
-(institution / rating / target price), consensus changes, quant signal (if any), \
-and a one-line takeaway.
+calls ends the task). Match the format and depth to what the user asked for.
 """
 
 
