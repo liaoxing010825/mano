@@ -161,6 +161,38 @@ ASR_DAEMON_URL = os.environ.get("ASR_DAEMON_URL", "http://127.0.0.1:8799")
 ASR_PORT = int(os.environ.get("ASR_PORT", "8799"))       # daemon listen port (must match URL)
 ASR_TIMEOUT = int(os.environ.get("ASR_TIMEOUT", "60"))   # transcribe forward timeout (s)
 
+# Mano-ASR-0.8B model dir. Default: ../models/Mano-ASR-0.8B-Instruct-1.0 (sibling
+# of this repo). server.py passes this to the daemon at spawn time.
+ASR_MODEL_DIR = os.environ.get(
+    "ASR_MODEL_DIR",
+    os.path.join(os.path.dirname(BASE_DIR), "models", "Mano-ASR-0.8B-Instruct-1.0"),
+)
+
+
+def _find_ffmpeg_dir():
+    """Locate ffmpeg's bin dir so the ASR daemon can decode webm/opus (browser
+    MediaRecorder output). funasr/torchaudio need ffmpeg on PATH; a freshly
+    spawned daemon may not inherit an updated PATH, so server.py prepends this
+    dir explicitly. Honor ASR_FFMPEG_DIR, else PATH, else the winget install loc."""
+    import glob
+    import shutil
+    env_dir = os.environ.get("ASR_FFMPEG_DIR")
+    if env_dir and os.path.isfile(os.path.join(env_dir, "ffmpeg.exe")):
+        return env_dir
+    found = shutil.which("ffmpeg")
+    if found:
+        return os.path.dirname(found)
+    # winget (Gyan.FFmpeg) default install location.
+    pattern = os.path.join(
+        os.path.expanduser("~"), "AppData", "Local", "Microsoft", "WinGet",
+        "Packages", "Gyan.FFmpeg*", "ffmpeg-*-full_build", "bin", "ffmpeg.exe",
+    )
+    hits = glob.glob(pattern)
+    return os.path.dirname(hits[0]) if hits else ""
+
+
+ASR_FFMPEG_DIR = _find_ffmpeg_dir()
+
 # Daemon lifecycle. The daemon loads in its own torch venv (reuse KRONOS_PYTHON).
 ASR_PYTHON = os.environ.get("ASR_PYTHON", KRONOS_PYTHON)
 ASR_AUTOSTART = os.environ.get("ASR_AUTOSTART", "1") == "1"   # server spawns daemon on demand

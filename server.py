@@ -77,6 +77,12 @@ def _ensure_asr_daemon(wait_ready: bool) -> bool:
                 env = dict(os.environ)
                 env["ASR_PORT"] = str(config.ASR_PORT)
                 env["ASR_IDLE_TIMEOUT"] = str(config.ASR_IDLE_TIMEOUT)
+                env["ASR_MODEL_DIR"] = config.ASR_MODEL_DIR
+                # Prepend ffmpeg to the daemon's PATH so torchaudio/funasr can
+                # decode the browser's webm/opus audio (a freshly installed ffmpeg
+                # may not be on the server process's own PATH yet).
+                if config.ASR_FFMPEG_DIR:
+                    env["PATH"] = config.ASR_FFMPEG_DIR + os.pathsep + env.get("PATH", "")
                 env.setdefault("ASR_LLM_DTYPE", os.environ.get("ASR_LLM_DTYPE", "bf16"))
                 daemon_py = os.path.join(BASE_DIR, "asr", "asr_daemon.py")
                 print(f"[server] spawning ASR daemon: {config.ASR_PYTHON} {daemon_py}", flush=True)

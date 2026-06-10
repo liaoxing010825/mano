@@ -34,9 +34,14 @@ import time
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# Model dir: env (set by server.py from config.ASR_MODEL_DIR) takes priority;
+# the fallback resolves ../../models/Mano-ASR-0.8B-Instruct-1.0 relative to this
+# file, so the daemon also works when launched standalone.
+_HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.environ.get(
     "ASR_MODEL_DIR",
-    "/Users/mlamp/Documents/models/Mano-ASR-0.8B-Instruct-1.0",
+    os.path.join(os.path.dirname(os.path.dirname(_HERE)),
+                 "models", "Mano-ASR-0.8B-Instruct-1.0"),
 )
 PORT = int(os.environ.get("ASR_PORT", "8799"))
 DEVICE = os.environ.get("ASR_DEVICE", "cpu")
