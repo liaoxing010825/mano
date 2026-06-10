@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-06-09T13:31:49.797292",
+  "benchmark": "quantization",
+  "backend": "local",
+  "domain": "airline",
+  "agent_model": "openai/qwen3.6-35b-a3b",
+  "agent_args": {
+    "api_base": "http://localhost:8001/v1",
+    "api_key": "sk-local",
+    "temperature": 0.6,
+    "top_p": 0.95
+  },
+  "user_model": "openai/gpt-5.2",
+  "seed": 300,
+  "total": 50,
+  "passed": 41,
+  "pass1": 0.82,
+  "terminations": {
+    "user_stop": 50
+  },
+  "git_commit": "1746a25db265724f6fed2260934bb67f1514fad7"
+}
