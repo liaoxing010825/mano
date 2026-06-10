@@ -70,3 +70,4 @@ research/
 | 2026-06-09 | [asr-hotword-and-cross-model](2026-06-09-asr-hotword-and-cross-model.md) | hanning (mac) |
 | 2026-06-10 | [quantization-tau3-airline-telecom](2026-06-10-quantization-tau3-airline-telecom.md) | 廖星 (DESKTOP-EUALFEF + mac_lx) |
 | 2026-06-10 | [hallucination-benchmark](2026-06-10-hallucination-benchmark.md) | hanning (mac) |
+| 2026-06-10 | [skill-creator-research](2026-06-10-skill-creator-research.md) | hanning (mac) |
