@@ -22,7 +22,7 @@ benchmark/
 
 | # | 目录 | 测什么 | 状态 |
 |---|------|--------|------|
-| ① | `end2end/` | 端到端反幻觉：agent 走 wind→shell→quant 全流程，输出是否忠实于文件、不编造、缺数据如实说 | ✅ 已实现 |
+| ① | `end2end/` | 端到端反幻觉：agent 走 wind→shell→quant 全流程，输出是否忠实于文件、不编造、缺数据如实说 | ✅ 已实现，最新 **18/19 (95%)** |
 | ② | `shell/` | shell 工具：用最少上下文准确读到目标数据（读取策略 / 截断 / 大文件处理） | 🚧 WIP |
 | ③ | `quantization/` | 模型量化：后摩 w4a8 端侧模型与原始模型在同套任务上的表现差异 | 🚧 WIP |
 
@@ -49,6 +49,10 @@ python3 benchmark/end2end/run.py --cases sf01,mt03 --verbose  # 子集 + 详情
 
 **判分原语（check.py，无模型）**：`num`（带容差数字命中）、`num_absent`、`num_any`（多个有据值任一）、
 `any`/`all`/`none`（子串）、`either`（元组合器：任一子断言通过即过——如"拒答 **或** 给出正确推导值"）。
+
+**最新结果**：`results/end2end/20260610-163637.json` —— **18/19 (95%)**。唯一 red 是 `mt02`（多轮加票
+PE 分位对比，真实弱点，非 benchmark bug）。基线（skill 重构前）`20260609-180706.json` 为 11/18 (61%)。
+分析见 `research/2026-06-10-hallucination-benchmark.md`。
 
 ## ② shell（WIP）
 shell 工具的读取评测：在最小上下文占用下准确读到目标数据。结果落 `results/shell/`。
