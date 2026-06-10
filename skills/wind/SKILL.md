@@ -1,6 +1,6 @@
 ---
 name: wind
-description: Fetch Chinese-market financial data from the Wind terminal (quotes, intraday bars, valuations, fundamentals, realtime snapshots, indices). Use when the user asks for stock prices, PE/PB/PS, ROE, market cap, dividend yield, OHLCV bars, money flows, financials, or any A-share / HK / index data.
+description: Fetch Chinese-market financial data from the Wind terminal (quotes, intraday bars, valuations, fundamentals, realtime snapshots, indices). Use when the user asks for stock prices, PE/PB/PS, ROE, market cap, dividend yield, OHLCV bars, or any A-share / HK / index data.
 ---
 
 # Wind
@@ -18,7 +18,7 @@ Run the script via `shell` (the shell cwd is already `data/`):
 uv run python ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
 ```
 
-- The action is the first argument: `market_data`, `valuation`, `consensus`, etc.
+- The action is the first argument: `market_data`, `valuation`, `fundamentals`, etc.
   (full list in the Actions table below).
 - Each stock is a `--stock 名:码` pair (canonical full name, colon, code). Repeat
   `--stock` for several stocks:
@@ -94,11 +94,6 @@ today's full session for intraday).
 | `realtime` | Live tick snapshot | ✓ | — | `wind/realtime/snapshot.json` |
 | `valuation` | Current PE / PB / PS / dividend yield / market cap | ✓ | — | `wind/valuation/{code}.json` |
 | `fundamentals` | ROE / margins / leverage snapshot | ✓ | — | `wind/fundamentals.json` |
-| `moneyflow` | Main / northbound money flow | ✓ | ✓ | `wind/moneyflow/{code}.json` |
-| `financials` | Quarterly revenue / profit / margin trend | ✓ | ✓ | `wind/financials/{code}_quarterly.csv` |
-| `dividends` | Annual dividend history | ✓ | ✓ | `wind/dividends/{code}.json` |
-| `consensus` | Analyst estimates (rating, target, EPS revisions) | ✓ | — | `wind/consensus/{code}.json` |
-| `research_reports` | Sell-side report summaries | filter | — | `wind/reports/{code}_{org}_{date}.txt` |
 
 If an action returns `Error: action not currently available`, the data source is
 not configured for that action — tell the user and try a related action; do not
