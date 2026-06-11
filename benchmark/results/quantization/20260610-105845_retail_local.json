@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-06-10T10:58:45.606415",
+  "benchmark": "quantization",
+  "backend": "local",
+  "domain": "retail",
+  "agent_model": "openai/qwen3.6-35b-a3b",
+  "agent_args": {
+    "api_base": "http://localhost:8001/v1",
+    "api_key": "sk-local",
+    "temperature": 0.6,
+    "top_p": 0.95
+  },
+  "user_model": "openai/gpt-5.2",
+  "seed": 300,
+  "total": 114,
+  "passed": 84,
+  "pass1": 0.7368,
+  "terminations": {
+    "user_stop": 114
+  },
+  "git_commit": "1746a25db265724f6fed2260934bb67f1514fad7"
+}

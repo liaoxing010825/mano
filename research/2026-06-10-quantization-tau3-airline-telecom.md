@@ -1,9 +1,9 @@
-# 端侧量化 vs 云端全精度 — τ³-bench (airline / telecom)
+# 端侧量化 vs 云端全精度 — τ³-bench (airline / telecom / retail)
 
 - **Date**: 2026-06-10 GMT+8
 - **Author**: 廖星
 - **Machine**: 端侧 DESKTOP-EUALFEF (后摩 M50) + 云端 mac_lx
-- **Status**: verified (airline / telecom 全量跑完并逐任务对比;retail / banking 待跑)
+- **Status**: verified (airline / telecom / retail 全量跑完并逐任务对比;banking 待跑)
 - **Related**:
   - benchmark: `benchmark/quantization/`(脚本 + adapter)、`benchmark/results/quantization/`(汇总 JSON)
   - 云端 raw 数据 (mac_lx): `/Users/mlamp/Desktop/code/tau3-bench-eval/tau2-bench/data/simulations`
@@ -13,14 +13,17 @@
 
 ## TL;DR
 
-后摩 M50 上的 **w4a8 量化 Qwen3.6-35B-A3B**,在 τ³-bench 多轮工具调用任务上,精度与云端全精度 `qwen3.6-flash` **基本无差**:
+后摩 M50 上的 **w4a8 量化 Qwen3.6-35B-A3B**,在 τ³-bench 多轮工具调用任务上,精度与云端全精度 `qwen3.6-flash` **接近**:
 
 | 域 | 云端 Pass^1 | 端侧 Pass^1 | Δ | 逐任务一致 | 分歧 (云✓端✗ / 云✗端✓) |
 |----|-----------:|-----------:|----:|----------:|----------------------|
 | **airline** | 0.820 (41/50) | **0.820** (41/50) | **0.000** | 40/50 (80%) | 5 / 5 |
 | **telecom** | 0.947 (108/114) | **0.930** (106/114) | **−0.017** | 102/114 (89.5%) | 7 / 5 |
+| **retail** | 0.789 (90/114) | **0.737** (84/114) | **−0.053** | 88/114 (77.2%) | 16 / 10 |
 
-**关键判断:差异来自采样方差,不是量化退化。** 若量化导致系统性能力下降,逐任务分歧应**单向**偏向"云端过、端侧挂";实测两个方向数量相当(airline 5:5、telecom 7:5),且核心任务集高度重叠(airline 36 双过、telecom 101 双过)。temp=0.6 非贪心采样下,同一模型跑两次本就会在边界任务上抖动——分歧落在的正是这些高方差的"陷阱任务"(抗用户施压 / 主动核实信息 / 守政策)。
+**关键判断:airline/telecom 的差异来自采样方差;retail 有轻微系统性损失但量级小。**
+- airline、telecom 逐任务分歧**对称**(5:5、7:5),且核心任务集高度重叠(36、101 双过),说明差异由 temp=0.6 非贪心采样的抖动主导,不是量化退化。
+- retail 分歧**偏单向**(16:10,净多挂 6 个),提示量化在 retail 上有轻微系统性影响;但 −5.3% 量级很小,74 个核心任务仍双过,且 **0 熔断**(修复 `_coerce` bug 后)——retail 本就是难域(云端仅 0.789)。
 
 ## 背景 / 动机
 
@@ -53,10 +56,13 @@ Phase 2 要把 agent 迁到端侧后摩 M50(w4a8 量化,塞进 24GB 卡)。迁�
 汇总 JSON 落 `benchmark/results/quantization/`(命名 `<ts>_<domain>_<backend>.json`):
 - `20260605-123832_airline_cloud.json` / `20260609-133149_airline_local.json`
 - `20260605-133330_telecom_cloud.json` / `20260609-194933_telecom_local.json`
+- `20260605-133213_retail_cloud.json` / `20260610-105845_retail_local.json`
 
 **airline(50 任务)**:云端 41/50=0.820,端侧 41/50=0.820,Δ=0。逐任务 40/50 一致;10 个分歧 5:5 对称。两端均 50/50 正常结束(user_stop),零熔断。
 
 **telecom(114 任务)**:云端 108/114=0.947,端侧 106/114=0.930,Δ=−1.7%。逐任务 102/114=89.5% 一致;12 个分歧 7:5。两端均 114/114 user_stop,零熔断。
+
+**retail(114 任务)**:云端 90/114=0.789,端侧 84/114=0.737,Δ=−5.3%。逐任务 88/114=77.2% 一致;26 个分歧 16:10(偏单向)。两端均 114/114 user_stop,**零熔断**——验证 `_coerce` 修复彻底解决了 retail 的数字字符串参数 bug(修复前冒烟全是 `TOO_MANY_ERRORS`)。retail 是三域中量化损失最大的(−5.3%),但仍在可接受范围,且 74 个核心任务双过。
 
 **分歧任务的性质**(airline 例):5 个"云✓端✗"和 5 个"云✗端✓"——
 - 端侧失败的(如 task 3 会员等级核实、task 18 漏算总额、task 31/35/41 守政策)与云端失败的(如 task 47/48 误信用户执行违规退款)**是同类陷阱任务**,只是两个模型各自踩中不同的几个。
@@ -64,12 +70,12 @@ Phase 2 要把 agent 迁到端侧后摩 M50(w4a8 量化,塞进 24GB 卡)。迁�
 
 ## 结论 / Action Items
 
-- **一句话结论**:M50 w4a8 量化在 airline/telecom 上对 agent 任务精度几乎无损(0 / −1.7%),分歧由采样方差解释,可放心推进 Phase 2 端侧迁移。
-- **待跑**:retail(云端基线 0.789)、banking_knowledge(云端 0.093)。retail/banking 大量用纯数字字符串参数(zip / id),需先确保 adapter 的 schema-aware 参数类型修复(见下)生效。
-- **工程修复(已完成)**:adapter 的 `toolcall._coerce` 早期对 XML 参数盲目 `json.loads`,把 zip `"19122"` 转成 int → retail 字符串匹配失败累积 `TOO_MANY_ERRORS` 熔断。已改为**按工具 schema 类型**转(schema=string 保留字符串)。修复后 retail 冒烟 2/2 满分;airline/telecom 因关键参数非纯数字串未受此 bug 影响,结果有效。
+- **一句话结论**:M50 w4a8 量化在 airline/telecom 上对 agent 任务精度几乎无损(0 / −1.7%),retail 轻微损失(−5.3%),三域均零熔断,可放心推进 Phase 2 端侧迁移。
+- **待跑**:banking_knowledge(云端基线 0.093,最难、最依赖 BM25 检索 + 长上下文)。
+- **工程修复(已完成并验证)**:adapter 的 `toolcall._coerce` 早期对 XML 参数盲目 `json.loads`,把 zip `"19122"` 转成 int → retail 字符串匹配失败累积 `TOO_MANY_ERRORS` 熔断。已改为**按工具 schema 类型**转(schema=string 保留字符串)。修复后 retail 全量 114 个**零熔断**,Pass^1=0.737——证明修复彻底有效;airline/telecom 因关键参数非纯数字串未受此 bug 影响,结果有效。
 - **端侧坑(供 Phase 2 部署参考)**:① M50 单模型——适配器(:8001)与生产 daemon(:8000)不能同跑(OOM Error 8);② Windows 系统代理被 httpx/LiteLLM 继承导致本地请求 502,需 `NO_PROXY=localhost,127.0.0.1`;③ PowerShell 转发 JSON 给原生 exe 要 `\"` 转义;④ gpt-5 不支持 temp≠1(drop_params 自动处理,两端一致)。
 
 ## 复现样本量与日期备注
-- 样本:airline 50、telecom 114(base split,与云端基线同集)。
-- 云端跑批 2026-06-05(mac_lx);端侧跑批 2026-06-09(DESKTOP-EUALFEF)。
+- 样本:airline 50、telecom 114、retail 114(base split,与云端基线同集)。
+- 云端跑批 2026-06-05(mac_lx);端侧跑批 airline/telecom 2026-06-09、retail 2026-06-10(DESKTOP-EUALFEF)。
 - raw simulations dump(每域 5–18MB)按惯例**不入库**,路径见上方 Related;入库的是汇总 JSON + 本文逐任务结论。

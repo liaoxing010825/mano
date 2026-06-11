@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-06-05T13:32:13.538720",
+  "benchmark": "quantization",
+  "backend": "cloud",
+  "domain": "retail",
+  "agent_model": "openai/qwen3.6-flash",
+  "agent_args": {
+    "temperature": 0.6,
+    "top_p": 0.95
+  },
+  "user_model": "openai/gpt-5.2",
+  "seed": 300,
+  "total": 114,
+  "passed": 90,
+  "pass1": 0.7895,
+  "terminations": {
+    "user_stop": 114
+  },
+  "git_commit": "1746a25db265724f6fed2260934bb67f1514fad7"
+}
