@@ -24,6 +24,7 @@ import argparse
 import csv
 import json
 import os
+import signal
 import subprocess
 import sys
 
@@ -42,6 +43,29 @@ def _data_dir() -> str:
     return (os.environ.get("MANO_ALTO_DATA")
             or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
                 os.path.dirname(os.path.abspath(__file__))))), "data"))
+
+
+def _kill_proc_tree(proc: subprocess.Popen) -> None:
+    """Kill the process group led by proc so a timeout leaves no orphaned torch
+    workers (subprocess timeout would only kill the direct child)."""
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=10)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+        return
+    try:
+        pgid = os.getpgid(proc.pid)
+        os.killpg(pgid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=3)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def _resolve(path: str) -> str:
@@ -139,21 +163,33 @@ def _run_kronos(inputs: list, pred_len: int) -> str:
     env["OBJC_DISABLE_INITIALIZE_FORK_SAFETY"] = "YES"  # macOS fork-safety
     env.pop("https_proxy", None)
     env.pop("http_proxy", None)
+    # Run in its own process group so a timeout kills the whole tree (torch can
+    # spawn worker subprocesses); subprocess.run(timeout=) would orphan them.
+    pg_kwargs = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                 if os.name == "nt" else {"start_new_session": True})
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [config.KRONOS_PYTHON, _RUNNER],
-            input=json.dumps(cfg), capture_output=True, text=True,
-            timeout=config.KRONOS_TIMEOUT, env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env, **pg_kwargs,
         )
-    except subprocess.TimeoutExpired:
-        return f"Error: Kronos inference timed out ({config.KRONOS_TIMEOUT}s)"
+        try:
+            out_s, err_s = proc.communicate(input=json.dumps(cfg),
+                                            timeout=config.KRONOS_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _kill_proc_tree(proc)
+            try:
+                proc.communicate(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            return f"Error: Kronos inference timed out ({config.KRONOS_TIMEOUT}s)"
     except FileNotFoundError:
         return f"Error: Kronos python not found at {config.KRONOS_PYTHON}"
 
     if proc.returncode != 0:
-        return f"Error: Kronos runner failed (exit {proc.returncode}): {proc.stderr[-300:]}"
+        return f"Error: Kronos runner failed (exit {proc.returncode}): {(err_s or '')[-300:]}"
     try:
-        out = json.loads(proc.stdout)
+        out = json.loads(out_s)
     except json.JSONDecodeError:
         return f"Error: could not parse Kronos output: {proc.stdout[:200]}"
 

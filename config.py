@@ -89,32 +89,60 @@ MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold
 # context. Tied to the output threshold: anything that would be truncated anyway
 # is better read in a targeted way.
 SHELL_CAT_GUARD_BYTES = MAX_OUTPUT_CHARS
-SHELL_TIMEOUT = 30             # shell command timeout (seconds)
+# Shell command timeout (seconds). DEFAULT applies when the model passes no
+# `timeout`; the model may request up to MAX for long jobs (GUI automation, real
+# Wind fetches, heavy data work). Mirrors Claude Code's 120s default / 600s cap.
+SHELL_TIMEOUT = int(os.environ.get("SHELL_TIMEOUT", "120"))       # default (s)
+SHELL_MAX_TIMEOUT = int(os.environ.get("SHELL_MAX_TIMEOUT", "600"))  # ceiling (s)
 MAX_REPEAT_CALLS = 3            # max identical consecutive tool calls
 
 # The shell tool runs the model's commands through bash on every platform. The
 # model emits POSIX/bash commands far more reliably than PowerShell (measured on
 # the on-device 35B: bash was idiomatic and complete; PowerShell silently dropped
 # half of compound tasks), and routing everything through one shell keeps macOS
-# and Windows behaviour identical. On Windows we use Git's bash.exe; on
-# macOS/Linux the system shell.
+# and Windows behaviour identical. The tool description and every SKILL.md command
+# are written in bash dialect (ls/grep/cat/uv run ...), so a bash interpreter is
+# REQUIRED — there is no meaningful cmd.exe fallback (POSIX commands all fail in
+# cmd). On Windows that bash is Git for Windows' bash.exe; on macOS/Linux it's the
+# system bash. If none is found we raise a clear error rather than silently
+# degrading to a shell that can't run our commands (mirrors Claude Code, which
+# also defaults to bash everywhere and refuses to run without a POSIX shell).
 #
-# Alternative (not chosen): a PowerShell-native shell tool — viable if a future
-# model is clearly stronger at PowerShell. See research/run-on-stick.md "Shell dialect".
-def _default_shell():
-    import shutil
-    if os.name == "nt":
-        for cand in (
-            shutil.which("bash"),
-            r"C:\Program Files\Git\bin\bash.exe",
-            r"C:\Program Files\Git\usr\bin\bash.exe",
-        ):
-            if cand and os.path.exists(cand):
-                return cand
-        return None  # fall back to cmd.exe if no bash found (degraded)
-    return "/bin/bash"
+# Alternative (not chosen): a PowerShell-native shell tool — viable only if a
+# future model is clearly stronger at PowerShell. See research/run-on-stick.md
+# "Shell dialect" and research/2026-06-10-shell-tool-investigation.md.
 
-SHELL_EXECUTABLE = os.environ.get("AGENT_SHELL", "") or _default_shell()
+# Common Git-for-Windows install locations to probe when bash is not on PATH.
+# Covers default Program Files (64/32-bit), the per-user installer, and scoop.
+_WINDOWS_BASH_CANDIDATES = (
+    r"C:\Program Files\Git\bin\bash.exe",
+    r"C:\Program Files\Git\usr\bin\bash.exe",
+    r"C:\Program Files (x86)\Git\bin\bash.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Programs\Git\bin\bash.exe"),
+    os.path.expandvars(r"%USERPROFILE%\scoop\apps\git\current\bin\bash.exe"),
+)
+
+
+def _find_bash():
+    """Locate a bash executable. PATH first (handles any install location), then
+    known Git-for-Windows paths on Windows. Returns None if none found."""
+    import shutil
+    on_path = shutil.which("bash")
+    if on_path:
+        return on_path
+    if os.name == "nt":
+        for cand in _WINDOWS_BASH_CANDIDATES:
+            if cand and os.path.isfile(cand):
+                return cand
+    elif os.path.isfile("/bin/bash"):
+        return "/bin/bash"
+    return None
+
+
+# AGENT_SHELL lets a user pin an explicit bash path (e.g. a non-standard install
+# or WSL bash). Empty -> auto-discover. May be None if no bash exists; the shell
+# tool surfaces a clear setup error in that case (see shell_tool.py).
+SHELL_EXECUTABLE = os.environ.get("AGENT_SHELL", "") or _find_bash()
 
 # ========== paths ==========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
