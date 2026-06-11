@@ -144,6 +144,26 @@ def _find_bash():
 # tool surfaces a clear setup error in that case (see shell_tool.py).
 SHELL_EXECUTABLE = os.environ.get("AGENT_SHELL", "") or _find_bash()
 
+# Real Python interpreter the shell tool exposes to model commands as both
+# `python` and `python3`. On Windows, bare `python3` otherwise resolves to the
+# Microsoft Store App-execution alias (an install stub that prints "Python was
+# not found", not an interpreter); the shell tool prepends a shim dir aliasing
+# both names to this. Defaults to the agent's own interpreter, guaranteed real.
+# This is a faithful alias (python3 IS python here) — NOT a way to fake missing
+# tools. Tools that are genuinely required (uv, the 35B model, ffmpeg) are
+# installed by setup, not shimmed; a fake `uv` that skips dependency install
+# would turn an honest "command not found" into a misleading downstream crash.
+SHELL_PYTHON = os.environ.get("SHELL_PYTHON", sys.executable)
+
+# Shim dir lives under the user home (like ~/.mano-alto/skills_enabled.json), NOT
+# in data/: data/ is the model's shell cwd and gets cleaned/regenerated, so a
+# shim there could be wiped by a model `rm` mid-session. User-level = outside the
+# model's reach + shared across sessions.
+MANO_HOME = os.environ.get(
+    "MANO_HOME", os.path.join(os.path.expanduser("~"), ".mano-alto")
+)
+SHELL_SHIM_DIR = os.path.join(MANO_HOME, "shims")
+
 # ========== paths ==========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")

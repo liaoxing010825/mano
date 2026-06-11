@@ -7,10 +7,35 @@ skill bodies are loaded on demand via the `skill` tool (progressive disclosure).
 We deliberately do NOT prescribe a fixed workflow — the agent decides how to
 orchestrate its tools based on the task. This is a capability we want to test.
 """
+import os
+
+# On Windows the shell tool runs commands through Git-for-Windows bash, where two
+# Windows habits silently misbehave (both confirmed on this box):
+#   - backslash paths: bash eats `\` as an escape, so `wind\x.json` becomes
+#     `windx.json` → wrong/missing file, NO error. (Highest-impact footgun.)
+#   - `nul` as a redirect target is a real filename in bash, not the null device.
+# We tell the model to use Unix syntax. Code-level rewrites in shell_tool.py back
+# this up for the unambiguous cases; the prompt covers what can't be auto-fixed
+# safely (backslashes can't be blindly rewritten — they're valid in regex/seds).
+# Injected only on Windows; mac/Linux need none of this.
+_WINDOWS_ENV_BLOCK = """\
+<env>
+Platform: Windows. Shell: bash (Git for Windows). Use Unix shell syntax, never \
+Windows syntax: forward slashes in paths (wind/x.json, NEVER wind\\x.json), and \
+/dev/null (NEVER nul). The working directory is already data/.
+</env>
+
+"""
+
+
+def _env_block() -> str:
+    """Platform note for the system prompt — non-empty only on Windows."""
+    return _WINDOWS_ENV_BLOCK if os.name == "nt" else ""
+
 
 SYSTEM_PROMPT_TEMPLATE = """You are a financial research assistant.
 
-## Tools
+{env_block}## Tools
 {tool_roster}
 
 ## Skills
@@ -38,7 +63,7 @@ calls ends the task). Match the format and depth to what the user asked for.
 # Variant without a Skills section (when no skills are registered).
 SYSTEM_PROMPT_NO_SKILLS = """You are a financial research assistant.
 
-## Tools
+{env_block}## Tools
 {tool_roster}
 
 ## Data integrity (critical)
@@ -62,6 +87,9 @@ def build_system_prompt(tool_roster: str, skill_roster: str = "") -> str:
     """Render the system prompt with the live tool and skill rosters injected."""
     if skill_roster.strip():
         return SYSTEM_PROMPT_TEMPLATE.format(
-            tool_roster=tool_roster, skill_roster=skill_roster
+            tool_roster=tool_roster, skill_roster=skill_roster,
+            env_block=_env_block(),
         )
-    return SYSTEM_PROMPT_NO_SKILLS.format(tool_roster=tool_roster)
+    return SYSTEM_PROMPT_NO_SKILLS.format(
+        tool_roster=tool_roster, env_block=_env_block(),
+    )

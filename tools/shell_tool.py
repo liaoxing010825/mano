@@ -14,13 +14,14 @@ Security: Phase 1 minimal sandbox (blocklist + cwd). Production needs
 chroot/namespace isolation.
 """
 import os
+import re
 import shlex
 import signal
 import subprocess
 
 from config import (
     DATA_DIR, MAX_OUTPUT_CHARS, SHELL_CAT_GUARD_BYTES, SHELL_EXECUTABLE,
-    SHELL_MAX_TIMEOUT, SHELL_TIMEOUT,
+    SHELL_MAX_TIMEOUT, SHELL_PYTHON, SHELL_SHIM_DIR, SHELL_TIMEOUT,
 )
 from tools.registry import register_tool
 
@@ -32,6 +33,79 @@ _TRUNCATE_KEEP_LINES = 80
 # Shell metacharacters whose presence means the command already narrows/redirects
 # the output (pipe, redirect, chaining) — the cat guard stays out of the way then.
 _PIPE_OR_REDIRECT = ("|", ">", "<", ";", "&", "$(", "`")
+
+# Memoized child env for shell commands. Built once (the shim dir + PATH don't
+# change within a process), then reused for every command — no per-call IO.
+_SHELL_ENV: dict | None = None
+
+
+def _ensure_python_shims() -> str | None:
+    """Create (once) a shim dir aliasing bash `python`/`python3` to SHELL_PYTHON.
+
+    Why: the model writes POSIX-flavored commands; on Windows bare `python3` hits
+    the Microsoft Store App-execution alias (an install stub, not an interpreter)
+    → "Python was not found". The shims are tiny exec wrappers so BOTH `python`
+    and `python3` resolve to the real interpreter regardless of PATH order or
+    Store aliases — and `python3` works even if the system has no `python3` at
+    all, since the name is now provided by the shim, not the system.
+
+    This is a faithful alias, not a fake tool: python3 and python are the same
+    interpreter here. Genuinely-missing tools (uv) are installed by setup, never
+    shimmed — a lossy `uv` shim that skipped dependency install would disguise
+    "tool not installed" as an unrelated downstream error.
+
+    Returns the shim dir, or None if no real interpreter is configured / the dir
+    can't be written (caller then leaves PATH untouched — safe degradation).
+    """
+    if not SHELL_PYTHON or not os.path.isfile(SHELL_PYTHON):
+        return None
+    # POSIX path for the bash shim body (bash on Windows wants forward slashes).
+    py_posix = SHELL_PYTHON.replace("\\", "/")
+    body = f'#!/usr/bin/env bash\nexec "{py_posix}" "$@"\n'
+    try:
+        os.makedirs(SHELL_SHIM_DIR, exist_ok=True)
+        for name in ("python", "python3"):
+            path = os.path.join(SHELL_SHIM_DIR, name)
+            if not os.path.isfile(path) or _read(path) != body:
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(body)
+                os.chmod(path, 0o755)
+    except OSError:
+        return None
+    return SHELL_SHIM_DIR
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _shell_env() -> dict:
+    """Child environment for model shell commands (memoized).
+
+    Fixes two Chinese-Windows footguns that bare env inheritance leaves open
+    (both seen in the on-device 35B tool-call tests,
+    research/2026-06-10-tool-call-10task-test.md):
+
+    1. `python`/`python3` name resolution — via the shim dir prepended to PATH
+       (see _ensure_python_shims).
+    2. `open()` defaulting to the GBK locale codec → UnicodeDecodeError on our
+       UTF-8 (Chinese) JSON. PYTHONUTF8=1 puts Python in UTF-8 mode so text I/O
+       defaults to UTF-8 everywhere.
+    """
+    global _SHELL_ENV
+    if _SHELL_ENV is None:
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        shim = _ensure_python_shims()
+        if shim:
+            env["PATH"] = shim + os.pathsep + env.get("PATH", "")
+        _SHELL_ENV = env
+    return _SHELL_ENV
 
 
 def _cat_guard(command: str) -> str | None:
@@ -74,8 +148,112 @@ def _cat_guard(command: str) -> str | None:
     return None
 
 
+# CMD-style null redirect (`2>nul`, `>nul`, `1>nul`) that the model sometimes
+# emits on Windows. In bash `nul` is an ordinary filename, not the null device,
+# so these would create a junk `nul` file in cwd (and discard nothing the way the
+# model intended). Rewrite to the POSIX null device. Unambiguous and safe — `nul`
+# as a redirect target is never a legitimate file we'd want to write.
+#
+# Note: we deliberately do NOT auto-rewrite backslash PATHS (e.g. wind\x.json).
+# A backslash is valid and meaningful in bash (regex `\d`, sed `\n`, escapes), so
+# blind substitution would corrupt legitimate commands. Backslash paths are
+# handled by the <env> note in the system prompt (prompts.py) instead.
+_NUL_REDIRECT_RE = re.compile(r"(?P<fd>\d?)>\s*nul\b", re.IGNORECASE)
+
+
+def _rewrite_windows_redirects(command: str) -> str:
+    """Rewrite CMD-style `>nul` / `2>nul` to `>/dev/null` / `2>/dev/null`."""
+    return _NUL_REDIRECT_RE.sub(lambda m: f"{m.group('fd')}>/dev/null", command)
+
+
 
 _IS_WINDOWS = os.name == "nt"
+
+
+def _assign_job_object(pid: int):
+    """Put `pid` in a fresh Windows Job Object and return its handle (or None).
+
+    Why a Job Object instead of `taskkill /F /T`: taskkill walks the parent/child
+    PROCESS TREE, but git-bash's job control DETACHES background jobs (`sleep & ...
+    wait`) out of bash's tree, so `/T` can't reach them — they orphan on timeout
+    (verified on this box, 2026-06-11). A Job Object is a kernel container: every
+    process bash spawns inherits the job, and TerminateJobObject kills the whole
+    container at once, detached jobs included. The job is set to
+    KILL_ON_JOB_CLOSE so even if we crash, closing the handle reaps the tree.
+
+    Returns the job handle (caller must hold it until kill, then CloseHandle), or
+    None if anything fails (caller falls back to taskkill — best effort).
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+    PROCESS_SET_QUOTA = 0x0100
+    PROCESS_TERMINATE = 0x0001
+
+    try:
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+
+        # KILL_ON_JOB_CLOSE: closing the last handle terminates all job processes.
+        class _BASIC(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", wintypes.LARGE_INTEGER),
+                ("PerJobUserTimeLimit", wintypes.LARGE_INTEGER),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.POINTER(wintypes.ULONG)),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _EXT(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BASIC),
+                ("IoInfo", ctypes.c_byte * 48),       # IO_COUNTERS (opaque here)
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        info = _EXT()
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        # JobObjectExtendedLimitInformation == 9
+        if not k32.SetInformationJobObject(
+            job, 9, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            k32.CloseHandle(job)
+            return None
+
+        hproc = k32.OpenProcess(
+            PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid
+        )
+        if not hproc:
+            k32.CloseHandle(job)
+            return None
+        ok = k32.AssignProcessToJobObject(job, hproc)
+        k32.CloseHandle(hproc)
+        if not ok:
+            k32.CloseHandle(job)
+            return None
+        return job
+    except Exception:  # noqa: BLE001 - any ctypes failure -> fall back to taskkill
+        return None
+
+
+def _terminate_job(job) -> None:
+    """TerminateJobObject + close the handle (kills the whole job tree)."""
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    try:
+        k32.TerminateJobObject(job, 1)
+    finally:
+        k32.CloseHandle(job)
 
 
 def _run_in_process_group(argv: list, timeout: int):
@@ -91,6 +269,7 @@ def _run_in_process_group(argv: list, timeout: int):
     popen_kwargs = dict(
         cwd=DATA_DIR, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace",
+        env=_shell_env(),
     )
     if _IS_WINDOWS:
         # New process group so we can send CTRL_BREAK / TerminateProcess to all.
@@ -100,8 +279,16 @@ def _run_in_process_group(argv: list, timeout: int):
         popen_kwargs["start_new_session"] = True
 
     proc = subprocess.Popen(argv, **popen_kwargs)
+    # On Windows, contain bash in a Job Object so timeout kills detached bg jobs
+    # too (taskkill /T can't reach them). Assigned right after spawn; held on the
+    # proc so _kill_tree can terminate it. None -> _kill_tree falls back to taskkill.
+    if _IS_WINDOWS:
+        proc._job = _assign_job_object(proc.pid)  # type: ignore[attr-defined]
     try:
         out, err = proc.communicate(timeout=timeout)
+        if _IS_WINDOWS and getattr(proc, "_job", None):
+            import ctypes
+            ctypes.WinDLL("kernel32").CloseHandle(proc._job)  # done, release it
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
@@ -114,9 +301,15 @@ def _run_in_process_group(argv: list, timeout: int):
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
-    """Kill the process group led by proc (best effort, then SIGKILL)."""
+    """Kill the whole process tree led by proc (best effort, then SIGKILL)."""
     if _IS_WINDOWS:
-        # taskkill /T kills the whole tree; /F forces. No POSIX signals on Win.
+        # Prefer the Job Object — it reaps detached bash background jobs that
+        # taskkill /T misses. Fall back to taskkill (then proc.kill) if the job
+        # couldn't be created.
+        job = getattr(proc, "_job", None)
+        if job:
+            _terminate_job(job)
+            return
         try:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                            capture_output=True, timeout=10)
@@ -178,6 +371,12 @@ def tool_shell(args: dict) -> str:
     command = args.get("command", "")
     if not command.strip():
         return "Error: empty command"
+
+    # On Windows, fix CMD-style `2>nul`/`>nul` the model sometimes emits before it
+    # creates a junk `nul` file in cwd (bash treats nul as a plain filename). Only
+    # on Windows — leaves mac/Linux commands byte-for-byte untouched.
+    if _IS_WINDOWS:
+        command = _rewrite_windows_redirects(command)
 
     # Clamp the requested timeout into [1, SHELL_MAX_TIMEOUT]; default if absent.
     timeout = args.get("timeout")
