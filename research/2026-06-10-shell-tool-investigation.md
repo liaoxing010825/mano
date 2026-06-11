@@ -91,7 +91,7 @@ Claude Code 的 `bashProvider.ts` 每条命令前会：source 环境快照(`crea
 - POSIX 路径 vs Windows 原生路径**双轨**(`windowsPathToPosixPath`)：bash 命令内用 POSIX、Node 文件操作用原生；
 - `windowsHide: true` 防止弹控制台窗。
 
-我们一个都没处理——目前 mac 上没踩到，**Windows 端侧上线必然踩**。
+我们一个都没处理——目前 mac 上没踩到，**Windows 端侧上线必然踩**。具体待办 + 真机测试清单见文末"Windows 适配清单"（含 Claude Code 用 system prompt `<env>` 块告知平台差异这一关键机制）。
 
 ## 复现命令
 
@@ -111,11 +111,70 @@ PY
 
 按性价比排序的修复建议：
 
-- [ ] **P0 超时杀进程树**：spawn 用 `start_new_session=True`(POSIX,自成进程组)/Windows `CREATE_NEW_PROCESS_GROUP`，改用 `subprocess.Popen` + 自己计时，超时对**进程组**发信号(`os.killpg`)；或引入等价 tree-kill。同步修 kronos 的 `predict.py`。
-- [ ] **P0 可控超时**：shell schema 加可选 `timeout` 入参（默认抬到 120s，上限 600s，env 可覆盖），tool description 告诉模型"长任务可加大 timeout"。对齐 `timeouts.ts`。
-- [ ] **P1 后台执行**：加 `run_in_background` + 超时自动转后台 + task id 轮询。mano-cua 这类长任务的正解。（工程量较大，可在 server 已有的后台任务机制上做。）
-- [ ] **P1 Windows shell 解析**：用 PATH 系统性探测(不止 3 个硬编码路径)；**找不到 bash 不要退回 cmd.exe，直接报清晰错误**（避免 POSIX 命令在 cmd 下全错的静默灾难）。
-- [ ] **P2 平台兼容修补**：至少补 `2>nul` 重写 + cwd 用绝对路径；端侧上线前评估是否需要环境 source。
+- [x] **P0 超时杀进程树**（已做，commit `3099dc7`）：spawn 用 `start_new_session=True`(POSIX)/Windows `CREATE_NEW_PROCESS_GROUP`，`subprocess.Popen` + `communicate(timeout=)`，超时对**进程组**发信号(`os.killpg` SIGTERM→3s→SIGKILL；Windows `taskkill /F /T`)。同步修了 kronos 的 `predict.py`。
+- [x] **P0 可控超时**（已做，commit `3099dc7`）：shell schema 加可选 `timeout` 入参（默认 120s、上限 600s、env 可覆盖），description 告诉模型"长任务可加大 timeout"。
+- [x] **P1 Windows shell 解析**（已做，commit `3099dc7`）：`_find_bash()` PATH 优先(`shutil.which`)+ 扩展 git-bash 候选；**找不到 bash 不退 cmd.exe，直接报清晰错误**。逃生舱 `AGENT_SHELL`（对齐 CC 的 `CLAUDE_CODE_SHELL`）。
+- [ ] **P1 后台执行**：加 `run_in_background` + 超时自动转后台 + task id 轮询。mano-cua 这类长任务的正解。（工程量较大，需在同步 agent loop 上加 task 机制——架构分歧待定。）
+- [ ] **P2 平台差异告知 + Win 语法兜底**（详见下节"Windows 适配清单"）：system prompt 加 `<env>` 平台块 + "git-bash 用 Unix 语法"提示；`2>nul` 等 CMD 式重写兜底。
 - [ ] （可选）评估**是否值得引入 PowerShell provider**——但 `run-on-stick.md` 实测 35B 出 bash 远比 PowerShell 可靠，结论仍是"统一走 bash"，所以重点是**把 bash 在 Windows 上找稳**，而非加 PowerShell。
 
 > 注：我们当初"统一走 bash"的方向本身没错（对齐了 Claude Code 默认 bash + 模型更会写 bash），问题出在**执行引擎太薄**——超时/进程/平台探测这些 Claude Code 用一个专门模块解决的事，我们用一行 `subprocess.run` 带过了。
+
+## Windows 适配清单（P2，给 Windows 端动手 + 测试）
+
+### 关键机制：即便都走 bash，平台差异靠 system prompt 告知模型
+
+源码确认（`constants/prompts.ts:640,739`）：Claude Code 在系统提示里注入一个 `<env>` 块，并对 Windows 给**专门的 shell 语法提示**：
+```
+<env>
+Working directory: <cwd>
+Platform: win32
+Shell: bash (use Unix shell syntax, not Windows — e.g., /dev/null not NUL, forward slashes in paths)
+OS Version: Windows 11 Pro ...
+</env>
+```
+即"走的是 git-bash，但 git-bash 下仍有 Windows 坑（`NUL`、反斜杠路径等），所以**显式告诉模型用 Unix 语法**"。再加代码层兜底（`rewriteWindowsNullRedirect`：模型万一写 `2>nul` 就改写，否则 git-bash 会创建名为 `nul` 的文件搞坏 git，见 anthropics/claude-code#4928）。
+
+**我们现状**：`prompts.py` 的 system prompt **没有任何平台/shell 提示**，也没有 `2>nul` 兜底。mac 上不触发；Windows 端侧上线，模型可能写出 Windows 式语法导致命令失败或脏文件。
+
+### Windows 上要做 + 测的清单
+
+> bash 发现 / 找不到报错（P1）已在 commit `3099dc7` 落地，下面是 Windows 真机上**待补 + 待验**的项。改动主要落在 `prompts.py`（平台块）与 `tools/shell_tool.py`（语法兜底）。
+
+1. **bash 发现（验证已落地的 P1）**
+   - 装 Git for Windows 后，确认 `where.exe bash` 能命中；`config._find_bash()` 应返回该 `bash.exe`。
+   - 测"找不到"路径：临时把 git 移出 PATH（或 `AGENT_SHELL=` 指一个不存在的路径），确认 shell tool 返回**清晰错误**而非退 cmd.exe。
+   - 非标准安装：`AGENT_SHELL=D:\path\to\bash.exe` 能覆盖。
+   - 路径含空格（`C:\Program Files\Git\...`）：因为我们用 `[bash, "-c", cmd]`（非 `shell=True`），应正常——实测确认。
+
+2. **平台块进 system prompt（待补，core）**
+   - 在 `prompts.py` 注入一个 `<env>` 块，含 `Platform`、`Shell`，**Windows 时附 "use Unix shell syntax, not Windows — /dev/null not NUL, forward slashes" 提示**。
+   - 测：Windows 上发一个会诱发 Windows 语法的任务（如"把输出丢弃"），看模型是否用 `2>/dev/null` 而非 `2>nul`。
+
+3. **CMD 式语法兜底（待补）**
+   - 至少补 `rewriteWindowsNullRedirect` 等价：命令里的 `2>nul`/`>nul` → `2>/dev/null`/`>/dev/null`。
+   - 测：手动构造一条带 `2>nul` 的命令过 shell tool，确认不会在 cwd 留下名为 `nul` 的文件。
+
+4. **编码 / locale（已修，回归确认）**
+   - 中文 Windows（GBK 控制台）：`run-on-stick.md` 记过——我们已 `encoding="utf-8", errors="replace"`。Windows 上重跑一条读中文 CSV 的命令，确认不返回 `(no output)`。
+
+5. **进程树杀灭（P0，Windows 真机验证）**
+   - mac 上用 `os.killpg` 已验证无孤儿；**Windows 走的是 `taskkill /F /T`，需真机确认**：跑一条 `timeout` 会触发的命令（派生子进程），超时后用任务管理器/`tasklist` 确认子进程树被清。
+
+6. **cwd / 路径**
+   - 我们 cwd 固定 `data/`，命令用相对路径。Windows 上确认相对路径在 git-bash 下解析正常（git-bash 用 POSIX 风格路径）；如有 Node 式绝对路径需求再评估 POSIX/原生双轨（CC 的 `windowsPathToPosixPath`），当前 Python 侧用 `os.path` 应已兼容。
+
+### 复现/验证命令（Windows，git-bash 或 PowerShell 里跑 python）
+```powershell
+# 1. bash 发现
+where.exe bash
+python -c "import config; print(config.SHELL_EXECUTABLE)"
+# 2. 找不到 → 报错(不退 cmd)
+$env:AGENT_SHELL="C:\nonexistent\bash.exe"; python -c "from tools import shell_tool as s; print(s.tool_shell({'command':'ls'})[:80])"; Remove-Item Env:AGENT_SHELL
+# 3. 进程树杀灭(真机)
+python -c "from tools import shell_tool as s; print(s.tool_shell({'command':'sleep 99 & echo started; wait','timeout':3}))"
+tasklist | findstr sleep   # 应为空
+# 4. 编码:读中文 CSV
+python -c "from tools import dispatch; print(dispatch('shell',{'command':'head -2 wind/market/600519_SH_daily.csv'}))"
+```
+
