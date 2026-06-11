@@ -73,3 +73,5 @@ research/
 | 2026-06-10 | [skill-creator-research](2026-06-10-skill-creator-research.md) | hanning (mac) |
 | 2026-06-10 | [ondevice-demo-fixes-and-open-items](2026-06-10-ondevice-demo-fixes-and-open-items.md) | 墨丘利 (DESKTOP-MERCURY) |
 | 2026-06-10 | [shell-tool-investigation](2026-06-10-shell-tool-investigation.md) | hanning (mac) |
+| 2026-06-11 | [unified-setup-design](2026-06-11-unified-setup-design.md) | Claude (DESKTOP-7AEHFER) |
+| 2026-06-11 | [skill-marketplace-design](2026-06-11-skill-marketplace-design.md) | Claude (DESKTOP-7AEHFER) |

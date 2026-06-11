@@ -155,6 +155,8 @@ wsd/wss 字段模板补实现。当前 7 个 real action 已够 demo + 量化（
 
 ## 12. 统一的 setup 策略（给用户的一键部署）
 
+> **展开稿见 [2026-06-11-unified-setup-design.md](2026-06-11-unified-setup-design.md)**（依赖清单 required/optional + curl 取物料 / setup.py 编排两层方案选型）。下面是原始 backlog 条目。
+
 **背景**
 当前各组件 setup 各自为政：kronos 有 `setup.py`；ASR 靠 config 自动探测 + 手动装 ffmpeg；tcim_lite 要
 MSVC 编译；模型权重有的 git-lfs vendor、有的 HF 下、有的本地 .hmm。用户视角太碎。

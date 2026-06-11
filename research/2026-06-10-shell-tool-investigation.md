@@ -115,7 +115,9 @@ PY
 - [x] **P0 可控超时**（已做，commit `3099dc7`）：shell schema 加可选 `timeout` 入参（默认 120s、上限 600s、env 可覆盖），description 告诉模型"长任务可加大 timeout"。
 - [x] **P1 Windows shell 解析**（已做，commit `3099dc7`）：`_find_bash()` PATH 优先(`shutil.which`)+ 扩展 git-bash 候选；**找不到 bash 不退 cmd.exe，直接报清晰错误**。逃生舱 `AGENT_SHELL`（对齐 CC 的 `CLAUDE_CODE_SHELL`）。
 - [ ] **P1 后台执行**：加 `run_in_background` + 超时自动转后台 + task id 轮询。mano-cua 这类长任务的正解。（工程量较大，需在同步 agent loop 上加 task 机制——架构分歧待定。）
-- [ ] **P2 平台差异告知 + Win 语法兜底**（详见下节"Windows 适配清单"）：system prompt 加 `<env>` 平台块 + "git-bash 用 Unix 语法"提示；`2>nul` 等 CMD 式重写兜底。
+- [x] **P2 平台差异告知 + Win 语法兜底**（已做，2026-06-11，本地未提交）：`prompts.py` 加 Windows-only `<env>` 平台块（`os.name=='nt'` 才注入；按本机实测把**正斜杠路径**放第一位、`/dev/null` 第二位）；`shell_tool.py` 加 `_rewrite_windows_redirects`（`2>nul`/`>nul`/`1>nul` → `/dev/null`，仅 Windows，**不碰反斜杠**——会误伤正则/sed 转义，那个交给 prompt）。
+- [x] **P0+ 进程树杀灭升级为 Job Object**（已做，2026-06-11，本地未提交）：真机发现原 `taskkill /F /T` 杀不掉 bash detach 的 `&` 后台 job（见清单第 5 项）。改用 Windows **Job Object**（`CreateJobObjectW` + `SetInformationJobObject` KILL_ON_JOB_CLOSE + `AssignProcessToJobObject` + `TerminateJobObject`），把 bash 装进内核容器整体杀，detach 的后台进程也收掉。taskkill 降为 Job 创建失败时的 fallback。POSIX 的 `os.killpg` 分支不变。真机验证 `sleep 90 & ... wait` timeout 后 0 孤儿。
+- [x] **附带：python/python3 名字解析 + 强制 UTF-8**（已做，2026-06-11，本地未提交）：`shell_tool._shell_env()`（memoized）给子进程注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`，并前置一个 shim 目录（`~/.mano-alto/shims/` 下的 `python`/`python3` exec-wrapper → 真解释器），治本笔记 P2-§87 担心的"`python3` 在 Windows 命中 MS Store 别名 / 默认 PATH 找不到"。**uv 不做 shim**（赝品会把"没装"伪装成下游崩溃）——归 setup 安装。
 - [ ] （可选）评估**是否值得引入 PowerShell provider**——但 `run-on-stick.md` 实测 35B 出 bash 远比 PowerShell 可靠，结论仍是"统一走 bash"，所以重点是**把 bash 在 Windows 上找稳**，而非加 PowerShell。
 
 > 注：我们当初"统一走 bash"的方向本身没错（对齐了 Claude Code 默认 bash + 模型更会写 bash），问题出在**执行引擎太薄**——超时/进程/平台探测这些 Claude Code 用一个专门模块解决的事，我们用一行 `subprocess.run` 带过了。
@@ -151,15 +153,17 @@ OS Version: Windows 11 Pro ...
    - 在 `prompts.py` 注入一个 `<env>` 块，含 `Platform`、`Shell`，**Windows 时附 "use Unix shell syntax, not Windows — /dev/null not NUL, forward slashes" 提示**。
    - 测：Windows 上发一个会诱发 Windows 语法的任务（如"把输出丢弃"），看模型是否用 `2>/dev/null` 而非 `2>nul`。
 
-3. **CMD 式语法兜底（待补）**
-   - 至少补 `rewriteWindowsNullRedirect` 等价：命令里的 `2>nul`/`>nul` → `2>/dev/null`/`>/dev/null`。
-   - 测：手动构造一条带 `2>nul` 的命令过 shell tool，确认不会在 cwd 留下名为 `nul` 的文件。
+3. **CMD 式语法兜底（✅ 已做 2026-06-11）**
+   - 补了 `rewriteWindowsNullRedirect` 等价：`shell_tool._rewrite_windows_redirects` 把 `2>nul`/`>nul`/`1>nul` → `…>/dev/null`，仅 Windows。**反斜杠路径不自动重写**（`\` 在 bash 正则/sed 里合法，盲改会毁命令）——交给 `<env>` 平台块提示。
+   - 验证：`echo hello 2>nul` 过 shell tool 后 `ls -1 | grep -x nul` 为空，cwd 无脏 `nul` 文件。**注意**：判定要用 `ls`/`test`，**不能用 Python `os.path.exists('…/nul')`**——`nul` 是 Windows 保留设备名，`os.path.exists` 永远返回 True（踩过这个误报坑）。
 
 4. **编码 / locale（已修，回归确认）**
-   - 中文 Windows（GBK 控制台）：`run-on-stick.md` 记过——我们已 `encoding="utf-8", errors="replace"`。Windows 上重跑一条读中文 CSV 的命令，确认不返回 `(no output)`。
+   - 中文 Windows（GBK 控制台）：`run-on-stick.md` 记过——我们已 `encoding="utf-8", errors="replace"`，并在 `_shell_env()` 注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`。已回归：读中文 `fundamentals.json` 正常，不返回 `(no output)`。
 
-5. **进程树杀灭（P0，Windows 真机验证）**
-   - mac 上用 `os.killpg` 已验证无孤儿；**Windows 走的是 `taskkill /F /T`，需真机确认**：跑一条 `timeout` 会触发的命令（派生子进程），超时后用任务管理器/`tasklist` 确认子进程树被清。
+5. **进程树杀灭（✅ 已做 2026-06-11，升级为 Job Object）**
+   - mac 上用 `os.killpg` 已验证无孤儿。**Windows 原 `taskkill /F /T` 真机验证失败**：前台子进程（`sleep 99`）被清，但 bash 的 `&` 后台 job（`sleep 99 & ... wait`）杀不掉——git-bash job control 让其 detach，不在 bash 的 Windows 进程树里，`/T`（按父子树）够不着。
+   - **修复**：Windows 端改用 **Job Object**（`CreateJobObjectW` + `SetInformationJobObject` KILL_ON_JOB_CLOSE + `AssignProcessToJobObject` + `TerminateJobObject`）。bash 装进内核 job 容器，它 spawn 的一切（含 detach 后台进程）都在 job 里，整体终止。`taskkill` 降为 job 创建失败时的 fallback。POSIX `os.killpg` 分支不变。
+   - 真机验证：`tool_shell({'command':'sleep 90 & echo s; wait','timeout':3})` 后 `ps -W | grep sleep` 计数 before==after==0，**0 孤儿**。
 
 6. **cwd / 路径**
    - 我们 cwd 固定 `data/`，命令用相对路径。Windows 上确认相对路径在 git-bash 下解析正常（git-bash 用 POSIX 风格路径）；如有 Node 式绝对路径需求再评估 POSIX/原生双轨（CC 的 `windowsPathToPosixPath`），当前 Python 侧用 `os.path` 应已兼容。
