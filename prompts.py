@@ -33,9 +33,20 @@ def _env_block() -> str:
     return _WINDOWS_ENV_BLOCK if os.name == "nt" else ""
 
 
+def _memory_section(memory: str) -> str:
+    """The long-term memory block for the system prompt — empty when none.
+
+    Kept short by design (memory.py budgets it); it is injected verbatim so on
+    the on-device model every line is prefill cost.
+    """
+    if not memory.strip():
+        return ""
+    return f"## 长期记忆（关于用户，长期有效）\n{memory.strip()}\n\n"
+
+
 SYSTEM_PROMPT_TEMPLATE = """You are a financial research assistant.
 
-{env_block}## Tools
+{env_block}{memory_block}## Tools
 {tool_roster}
 
 ## Skills
@@ -63,7 +74,7 @@ calls ends the task). Match the format and depth to what the user asked for.
 # Variant without a Skills section (when no skills are registered).
 SYSTEM_PROMPT_NO_SKILLS = """You are a financial research assistant.
 
-{env_block}## Tools
+{env_block}{memory_block}## Tools
 {tool_roster}
 
 ## Data integrity (critical)
@@ -83,13 +94,15 @@ calls ends the task). Match the format and depth to what the user asked for.
 """
 
 
-def build_system_prompt(tool_roster: str, skill_roster: str = "") -> str:
-    """Render the system prompt with the live tool and skill rosters injected."""
+def build_system_prompt(tool_roster: str, skill_roster: str = "", memory: str = "") -> str:
+    """Render the system prompt with the live tool/skill rosters and long-term
+    memory injected. `memory` is the budget-clipped user-memory block (or empty)."""
+    memory_block = _memory_section(memory)
     if skill_roster.strip():
         return SYSTEM_PROMPT_TEMPLATE.format(
             tool_roster=tool_roster, skill_roster=skill_roster,
-            env_block=_env_block(),
+            env_block=_env_block(), memory_block=memory_block,
         )
     return SYSTEM_PROMPT_NO_SKILLS.format(
-        tool_roster=tool_roster, env_block=_env_block(),
+        tool_roster=tool_roster, env_block=_env_block(), memory_block=memory_block,
     )

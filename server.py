@@ -357,6 +357,21 @@ class Handler(BaseHTTPRequestHandler):
         removed = store.delete_session(sid)
         self._send_json({"ok": removed, "session_id": sid})
 
+    def _handle_onboarding(self):
+        """First-run onboarding submit. Body JSON: {answers: {about_user, ...}} or
+        {skip: true}. Either way marks bootstrap done so the screen shows once.
+        Writes ~/.mano-alto/memory/user.md from the answers (empty on skip)."""
+        import memory
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"ok": False, "error": "bad request"}, status=400)
+            return
+        answers = payload.get("answers") if not payload.get("skip") else None
+        memory.save_onboarding(answers if isinstance(answers, dict) else None)
+        self._send_json({"ok": True, "bootstrapped": True})
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
@@ -378,9 +393,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(record)
         elif parsed.path == "/api/file":
             self._handle_file_read(parse_qs(parsed.query))
-        else:
+        elif parsed.path == "/api/onboarding":
+            import memory
+            self._send_json({"bootstrapped": memory.is_bootstrapped()})
+        elif parsed.path.startswith("/api/"):
             self._send_headers(404, "text/plain; charset=utf-8")
             self.wfile.write(b"not found")
+        else:
+            # SPA fallback: client-side routes (/skills, /onboarding, ...) have no
+            # server file — serve index.html and let the React router resolve them.
+            self._serve_file()
 
     def _handle_file_read(self, qs: dict):
         """Read a data-workspace file for the references panel (jailed to data/).
@@ -481,6 +503,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/session/delete":
             self._handle_session_delete()
+            return
+        if path == "/api/onboarding":
+            self._handle_onboarding()
             return
         if path != "/api/chat":
             self._send_headers(404, "text/plain; charset=utf-8")

@@ -197,7 +197,10 @@ class Conversation:
         if messages:
             self.messages = messages
         else:
-            system_prompt = build_system_prompt(get_roster(), get_skill_roster())
+            import memory
+            system_prompt = build_system_prompt(
+                get_roster(), get_skill_roster(), memory.memory_block(),
+            )
             self.messages = [{"role": "system", "content": system_prompt}]
         self.peak_tokens = peak_tokens if peak_tokens else estimate_tokens(self.messages)
         self.last_timings: dict | None = None   # last backend speed reading
