@@ -19,6 +19,7 @@ Token accounting uses the server-reported usage.prompt_tokens (the real tokenize
 count); a cheap local estimate is only a fallback before the first request.
 """
 import json
+import os
 
 import httpx
 from openai import OpenAI
@@ -65,6 +66,8 @@ def set_backend(name: str) -> dict:
     config.MODEL = r["model"]
     config.BASE_URL = r["base_url"]
     config.TOOL_CALL_MODE = r["tool_call_mode"]
+    config.BACKEND = r["backend"]
+    os.environ["AGENT_BACKEND"] = r["backend"]   # so any spawned subprocess agrees
     client = _make_client(API_KEY, r["base_url"])
     return r
 
@@ -328,13 +331,20 @@ if __name__ == "__main__":
     import argparse
 
     ap = argparse.ArgumentParser(description="mano-alto agent")
-    ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND,
-                    help="cloud (gateway, default) or stick (on-device M50)")
+    ap.add_argument("--backend", choices=list(config.BACKENDS), default=None,
+                    help="cloud (gateway) or stick (on-device M50). "
+                         "Default: ~/.mano-alto/config.json, else cloud.")
+    ap.add_argument("--wind", choices=["mock", "real"], default=None,
+                    help="wind data source. Default: local config, else mock.")
+    ap.add_argument("--quant", choices=["mock", "kronos"], default=None,
+                    help="quant engine. Default: local config, else mock.")
     ap.add_argument("question", nargs="*", help="one-shot question; omit for REPL")
     args = ap.parse_args()
 
-    r = set_backend(args.backend)
-    print(f"[backend={r['backend']} model={r['model']} url={r['base_url']}]")
+    config.apply_cli_overrides(wind=args.wind, quant=args.quant)
+    r = set_backend(args.backend or config.BACKEND)
+    print(f"[backend={r['backend']} model={r['model']} url={r['base_url']} "
+          f"wind={config.WIND_MODE} quant={config.QUANT_MODE}]")
 
     if args.question:
         # One-shot mode: single question from argv.

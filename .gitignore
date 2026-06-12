@@ -30,6 +30,7 @@ _local_models/
 
 # Logs
 *.log
+*.log.err
 
 # Env files
 .env

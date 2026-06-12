@@ -220,6 +220,9 @@ export default function App() {
                           {t.stats.timings.ttft_ms != null && (
                             <> · 首字 {Math.round(t.stats.timings.ttft_ms)} ms</>
                           )}
+                          {t.stats.timings.cached_tokens != null && (
+                            <> · 缓存 {t.stats.timings.cached_tokens} tokens</>
+                          )}
                         </>
                       )}
                     </div>

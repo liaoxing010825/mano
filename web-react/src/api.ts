@@ -21,6 +21,7 @@ export interface Timings {
   prefill_tps?: number;
   decode_tps?: number;
   ttft_ms?: number;
+  cached_tokens?: number;
 }
 
 export interface TurnStats {

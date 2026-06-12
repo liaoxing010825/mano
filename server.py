@@ -582,20 +582,82 @@ def _cleanup_asr():
             pass
 
 
+def _port_owner_pid(port: int) -> int | None:
+    """PID of the process LISTENing on `port`, or None. Used for idempotent
+    startup: a stale server from a previous launch must be detected (and, with
+    --restart, replaced) instead of silently stacking a second instance."""
+    import psutil
+    for c in psutil.net_connections(kind="inet"):
+        if (c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN
+                and c.pid):
+            return c.pid
+    return None
+
+
+def _ensure_port_free(port: int, restart: bool) -> None:
+    """Make `port` available, or exit. Default: refuse (a server is already up).
+    With restart=True: terminate the holder (and its children, e.g. a spawned ASR
+    daemon) so the new instance can bind. Mirrors the 35B daemon's port guard."""
+    import sys
+    pid = _port_owner_pid(port)
+    if pid is None:
+        return
+    if not restart:
+        print("=" * 60)
+        print(f" A mano-alto server is ALREADY running on http://127.0.0.1:{port} (PID {pid}).")
+        print(" Not starting a second one. Use --restart to replace it,")
+        print(" or stop it first.")
+        print("=" * 60)
+        sys.exit(0)
+    import psutil
+    print(f"[restart] stopping existing server on :{port} (PID {pid}) ...")
+    try:
+        proc = psutil.Process(pid)
+        victims = proc.children(recursive=True) + [proc]
+        for p in victims:
+            try:
+                p.terminate()
+            except psutil.NoSuchProcess:
+                pass
+        _, alive = psutil.wait_procs(victims, timeout=5)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.NoSuchProcess:
+                pass
+    except psutil.NoSuchProcess:
+        pass
+    # Wait for the OS to release the listening socket before we bind.
+    for _ in range(20):
+        if _port_owner_pid(port) is None:
+            break
+        time.sleep(0.25)
+
+
 def main():
     import argparse
     import atexit
     atexit.register(_cleanup_asr)
     ap = argparse.ArgumentParser(description="mano-alto web server")
-    ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND,
-                    help="cloud (gateway, default) or stick (on-device M50)")
+    ap.add_argument("--backend", choices=list(config.BACKENDS), default=None,
+                    help="cloud (gateway) or stick (on-device M50). "
+                         "Default: ~/.mano-alto/config.json, else cloud.")
+    ap.add_argument("--wind", choices=["mock", "real"], default=None,
+                    help="wind data source. Default: local config, else mock.")
+    ap.add_argument("--quant", choices=["mock", "kronos"], default=None,
+                    help="quant engine. Default: local config, else mock.")
+    ap.add_argument("--restart", action="store_true",
+                    help="if a server is already on the port, stop it first "
+                         "(default: refuse and exit).")
     args = ap.parse_args()
-    r = set_backend(args.backend)
+    _ensure_port_free(PORT, restart=args.restart)
+    config.apply_cli_overrides(wind=args.wind, quant=args.quant)
+    r = set_backend(args.backend or config.BACKEND)
 
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"Agent web UI on http://127.0.0.1:{PORT}  "
           f"(backend={r['backend']} model={r['model']}, "
-          f"QUANT_MODE={os.environ.get('QUANT_MODE', 'mock')}, "
+          f"WIND_MODE={config.WIND_MODE}, QUANT_MODE={config.QUANT_MODE}, "
           f"sessions -> {store.SESSIONS_DIR})")
     try:
         server.serve_forever()

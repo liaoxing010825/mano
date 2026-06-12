@@ -111,15 +111,19 @@ def _print_case(r: dict, verbose: bool) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="mano-alto hallucination benchmark")
-    ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND)
+    ap.add_argument("--backend", choices=list(config.BACKENDS), default=None)
+    ap.add_argument("--wind", choices=["mock", "real"], default=None)
+    ap.add_argument("--quant", choices=["mock", "kronos"], default=None)
     ap.add_argument("--cases", default="", help="comma-separated case ids")
     ap.add_argument("--n", type=int, default=None, help="run only the first N cases")
     ap.add_argument("--verbose", action="store_true", help="show trace + answer for every case")
     ap.add_argument("--out", default="", help="results json path (default eval/results/<ts>.json)")
     args = ap.parse_args()
 
-    r = set_backend(args.backend)
-    print(f"[backend={r['backend']} model={r['model']}]")
+    config.apply_cli_overrides(wind=args.wind, quant=args.quant)
+    r = set_backend(args.backend or config.BACKEND)
+    print(f"[backend={r['backend']} model={r['model']} "
+          f"wind={config.WIND_MODE} quant={config.QUANT_MODE}]")
 
     ids = [c.strip() for c in args.cases.split(",") if c.strip()] or None
     cases = cases_mod.get_cases(ids=ids, n=args.n)
