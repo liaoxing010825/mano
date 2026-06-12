@@ -166,3 +166,29 @@ MSVC 编译；模型权重有的 git-lfs vendor、有的 HF 下、有的本地 .
 （torch / funasr / uv / ffmpeg / tcim_lite + MSVC）、各服务的拉起方式。理想 `setup.py --all` 或分步引导：
 检测缺什么 → 装什么 → 配什么路径 → 落到 config。可参考 mano-cua 的 install 声明思路，但 mano-alto 是
 源码 + 多模型多依赖，复杂得多。
+
+## 13. 目录重构：源码收进 `src/`（计划周末做）
+
+**背景**
+顶层太乱：5 个源码 `.py`（`agent/config/prompts/server/store`）+ `tools/`、`skills/`、`asr/` 跟非源码目录
+（`benchmark/`、`research/`、`mock/`、`web-react/`、`data/`）平级混在根目录。想收成
+`src/`（源码）+ `benchmark/` `mock/` `scratch/` `research/` + `README.md` 的清爽布局。
+
+**牵连面（动手前必须逐一处理，已摸过一遍）**
+- **入口命令全变**：`python3 agent.py|server.py|mock/setup_mock.py` → `src/...`；README / CLAUDE.md /
+  run-on-stick.md / benchmark 跑批命令全要改。
+- **跨树 `sys.path` hack**：`benchmark/end2end/run.py`（算 `_REPO_ROOT` 再 `import config,agent`）、
+  kronos `setup.py`、wind `bootstrap_securities.py`、`mock/setup_extra.py` 里写死的 `dirname×N` 层级，
+  src 移位后全部错位，需逐个数对。
+- **🔴 `BASE_DIR` 陷阱（最易静默出错）**：`config.py` 的 `BASE_DIR=dirname(__file__)` 推 `DATA_DIR`/
+  `KRONOS_DIR`/ASR 权重路径；`server.py` 推 `web/dist`/`asr/`/`legacy/`。`config.py` 进 src 后 `BASE_DIR`
+  会变成 `src/`，把本该留根目录的 `data/`、`web/` 指到 `src/data/`——**路径错了不报错只是找不到**。需改成
+  显式 repo-root（`dirname(dirname(__file__))`）。
+- **🔴 多机并行冲突**：当前 ≥4 台机器在推同一仓库，`git mv` 整个源码树会和别人正改的每个文件 rename-vs-edit
+  冲突。**必须挑别人没有未推送大改的窗口做，做完立刻推，并先在群里打招呼。**
+
+**待定**
+- `mock/`、`asr/` 进不进 `src/`？（`asr/` 倾向进；`mock/` 是数据生成器，待定）
+
+**怎么做**：这是该走 plan mode 的重构。动手前先出完整方案——精确列出哪些进 src、每个 `sys.path`/
+`BASE_DIR` 怎么改、所有入口命令 + 文档改动清单、一次性验证 checklist。
