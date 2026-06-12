@@ -1,252 +1,56 @@
-import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import Sidebar from "./components/Sidebar";
-import Composer from "./components/Composer";
-import ToolSteps from "./components/ToolSteps";
-import SkillModal from "./components/SkillModal";
-import References from "./components/References";
-import { extractReferences } from "./references";
-import { IconGrid } from "./icons";
-import {
-  listSessions,
-  getSession,
-  deleteSession,
-  streamChat,
-  type SessionSummary,
-  type ToolEvent,
-  type TurnStats,
-} from "./api";
+import { useEffect, useState } from "react";
+import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import ChatPage from "./pages/ChatPage";
+import SkillsPage from "./pages/SkillsPage";
+import OnboardingPage from "./pages/OnboardingPage";
+import { getOnboarding } from "./api";
 
-// A rendered turn in the chat view.
-interface ChatTurn {
-  user: string;
-  events: ToolEvent[];
-  final: string;
-  stats: TurnStats | null;
-  streaming: boolean;
-  error?: boolean;
-}
-
+// Top-level router + first-run gate.
+//   - undetermined : still checking /api/onboarding (brief)
+//   - false        : never onboarded -> force the onboarding screen
+//   - true         : normal app (chat + skills pages)
 export default function App() {
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [showSkills, setShowSkills] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
-  const chatRef = useRef<HTMLDivElement>(null);
+  const [bootstrapped, setBootstrapped] = useState<boolean | null>(null);
 
-  function refreshSessions() {
-    listSessions().then(setSessions).catch(() => {});
-  }
   useEffect(() => {
-    refreshSessions();
-    const sid = new URL(window.location.href).searchParams.get("sid");
-    if (sid) openSession(sid);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    getOnboarding()
+      .then((r) => setBootstrapped(!!r.bootstrapped))
+      .catch(() => setBootstrapped(true)); // on error, don't block the app
   }, []);
 
-  useEffect(() => {
-    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });
-  }, [turns]);
-
-  function setUrlSid(id: string | null) {
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set("sid", id);
-    else url.searchParams.delete("sid");
-    window.history.replaceState({}, "", url);
-  }
-
-  async function openSession(id: string) {
-    if (busy) return;
-    setSessionId(id);
-    setUrlSid(id);
-    const rec = await getSession(id);
-    if (!rec) {
-      setTurns([]);
-      return;
-    }
-    setTurns(
-      rec.turns.map((t) => ({
-        user: t.user,
-        events: t.events || [],
-        final: t.final,
-        stats: t.stats,
-        streaming: false,
-      })),
+  if (bootstrapped === null) {
+    return (
+      <div className="h-full flex items-center justify-center text-term-muted text-sm">
+        加载中…
+      </div>
     );
-    refreshSessions();
   }
 
-  function newChat() {
-    if (busy) return;
-    setSessionId(null);
-    setTurns([]);
-    setUrlSid(null);
-  }
-
-  async function onDeleteSession(id: string, title: string) {
-    if (!confirm(`删除会话「${title || id}」？此操作不可撤销。`)) return;
-    await deleteSession(id);
-    if (id === sessionId) newChat();
-    refreshSessions();
-  }
-
-  async function send(text: string) {
-    setBusy(true);
-    // optimistic: append the user's turn with an empty streaming assistant slot
-    setTurns((prev) => [
-      ...prev,
-      { user: text, events: [], final: "", stats: null, streaming: true },
-    ]);
-    const ac = new AbortController();
-    abortRef.current = ac;
-    try {
-      await streamChat(
-        sessionId,
-        text,
-        (ev) => {
-          if (ev.type === "session") {
-            setSessionId(ev.session_id);
-            setUrlSid(ev.session_id);
-          } else if (ev.type === "tool_call" || ev.type === "tool_result" || ev.type === "compaction") {
-            setTurns((prev) => {
-              const next = [...prev];
-              const last = { ...next[next.length - 1] };
-              last.events = [...last.events, ev as ToolEvent];
-              next[next.length - 1] = last;
-              return next;
-            });
-          } else if (ev.type === "final") {
-            setTurns((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = {
-                ...next[next.length - 1],
-                final: ev.text,
-                stats: { turns: ev.turns, tool_calls: ev.tool_calls, peak_tokens: ev.peak_tokens, timings: ev.timings },
-                streaming: false,
-              };
-              return next;
-            });
-          } else if (ev.type === "error") {
-            setTurns((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = {
-                ...next[next.length - 1],
-                final: "[错误] " + ev.text,
-                streaming: false,
-                error: true,
-              };
-              return next;
-            });
-          }
-        },
-        ac.signal,
-      );
-    } catch (e) {
-      setTurns((prev) => {
-        const next = [...prev];
-        const last = next[next.length - 1];
-        if (last && last.streaming) {
-          next[next.length - 1] = { ...last, final: "[请求失败] " + e, streaming: false, error: true };
-        }
-        return next;
-      });
-    }
-    abortRef.current = null;
-    setBusy(false);
-    refreshSessions();
-  }
-
-  function stop() {
-    abortRef.current?.abort();
+  if (!bootstrapped) {
+    // Gate everything behind onboarding until it's completed or skipped.
+    return (
+      <Routes>
+        <Route
+          path="*"
+          element={<OnboardingPage onDone={() => setBootstrapped(true)} />}
+        />
+      </Routes>
+    );
   }
 
   return (
-    <div className="h-full flex">
-      <Sidebar
-        sessions={sessions}
-        activeId={sessionId}
-        onOpen={openSession}
-        onNew={newChat}
-        onDelete={onDeleteSession}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0 relative">
-        <div ref={chatRef} className="flex-1 overflow-y-auto px-5 py-6">
-          <div className="max-w-3xl mx-auto">
-            {turns.length === 0 && (
-              <div className="text-center text-term-muted mt-24">
-                <div className="text-2xl font-semibold text-term-text mb-2">Where should we begin?</div>
-                <div className="text-sm">开始一个新会话，或从左侧选择历史会话</div>
-              </div>
-            )}
-            {turns.map((t, i) => (
-              <div key={i} className="mb-7">
-                {/* user */}
-                <div className="mb-3 flex justify-end">
-                  <div className="bg-term-accent/15 border border-term-accent/25 rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] whitespace-pre-wrap">
-                    {t.user}
-                  </div>
-                </div>
-                {/* assistant */}
-                <div>
-                  <ToolSteps events={t.events} />
-                  {t.streaming && !t.final && (
-                    <div className="text-sm text-term-muted animate-pulse">思考中…</div>
-                  )}
-                  {t.final && (
-                    <div
-                      className={`prose-term ${t.error ? "text-term-down" : ""}`}
-                      style={{ lineHeight: 1.7 }}
-                    >
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.final}</ReactMarkdown>
-                    </div>
-                  )}
-                  {!t.streaming && t.final && !t.error && (
-                    <References refs={extractReferences(t.events)} />
-                  )}
-                  {t.stats && t.stats.turns !== undefined && (
-                    <div className="text-[11px] text-term-faint num mt-2">
-                      轮次 {t.stats.turns} · 工具调用 {t.stats.tool_calls} · 上下文峰值{" "}
-                      {t.stats.peak_tokens} tokens
-                      {t.stats.timings && (t.stats.timings.decode_tps || t.stats.timings.prefill_tps) && (
-                        <>
-                          {" · "}
-                          prefill {Math.round(t.stats.timings.prefill_tps ?? 0)} tok/s
-                          {" · "}
-                          decode {Math.round(t.stats.timings.decode_tps ?? 0)} tok/s
-                          {t.stats.timings.ttft_ms != null && (
-                            <> · 首字 {Math.round(t.stats.timings.ttft_ms)} ms</>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="border-t border-term-border">
-          <Composer busy={busy} onSend={send} onStop={stop} />
-        </div>
-
-        {/* Floating Skill marketplace button — bottom-right, above the composer. */}
-        <button
-          onClick={() => setShowSkills(true)}
-          className="group absolute right-5 bottom-28 z-10 flex items-center gap-2 rounded-full bg-term-panel2 border border-term-border text-term-muted hover:text-term-accent hover:border-term-accent/50 shadow-lg shadow-black/30 transition-all px-3 h-11"
-        >
-          <IconGrid className="w-[18px] h-[18px] shrink-0" />
-          <span className="max-w-0 overflow-hidden whitespace-nowrap text-[13px] font-medium opacity-0 group-hover:max-w-[120px] group-hover:opacity-100 transition-all duration-200">
-            Skill 广场
-          </span>
-        </button>
-      </div>
-
-      {showSkills && <SkillModal onClose={() => setShowSkills(false)} />}
-    </div>
+    <Routes>
+      <Route path="/" element={<ChatPage />} />
+      <Route path="/skills" element={<SkillsPage />} />
+      {/* Onboarding still reachable post-bootstrap to re-edit, if linked. */}
+      <Route path="/onboarding" element={<OnboardingRedirectOrEdit />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
+}
+
+// Allow re-running onboarding deliberately (e.g. a future "edit profile" link).
+function OnboardingRedirectOrEdit() {
+  const navigate = useNavigate();
+  return <OnboardingPage onDone={() => navigate("/", { replace: true })} />;
 }

@@ -194,3 +194,26 @@ export async function streamChat(
     }
   }
 }
+
+// ---- onboarding / long-term memory (first-run) ----
+export interface OnboardingAnswers {
+  about_user?: string;
+  about_assistant?: string;
+  preferences?: string;
+}
+
+export async function getOnboarding(): Promise<{ bootstrapped: boolean }> {
+  const r = await fetch("/api/onboarding");
+  return r.json();
+}
+
+export async function submitOnboarding(
+  answers: OnboardingAnswers | null,
+): Promise<{ ok: boolean; bootstrapped: boolean }> {
+  const r = await fetch("/api/onboarding", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(answers ? { answers } : { skip: true }),
+  });
+  return r.json();
+}

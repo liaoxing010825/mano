@@ -18,6 +18,30 @@
   .num { @apply font-mono tabular-nums; }   /* aligned financial numerals */
 }
 
+/* ── Onboarding: terminal boot-sequence motif ───────────────────────── */
+/* Staggered reveal on load — one orchestrated entrance (frontend-design). */
+@keyframes boot-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.boot-line { opacity: 0; animation: boot-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
+
+/* Blinking block cursor after the headline. */
+@keyframes cursor-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+.cursor-blink::after {
+  content: "▍"; margin-left: 2px;
+  animation: cursor-blink 1.05s step-end infinite;
+  color: theme("colors.term.accent");
+}
+
+/* Faint CRT scanlines for terminal atmosphere. */
+.scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px,
+    transparent 1px, transparent 3px
+  );
+}
+
 /* Markdown rendering for assistant answers (financial-terminal styling). */
 .prose-term h1, .prose-term h2, .prose-term h3 { @apply font-semibold text-term-text mt-4 mb-1.5 leading-tight; }
 .prose-term h1 { @apply text-xl; }
