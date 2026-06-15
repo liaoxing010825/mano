@@ -6,6 +6,7 @@ import Sidebar from "../components/Sidebar";
 import Composer from "../components/Composer";
 import ToolSteps from "../components/ToolSteps";
 import References from "../components/References";
+import ConfirmDialog, { useConfirm } from "../components/ConfirmDialog";
 import { extractReferences } from "../references";
 import { IconGrid } from "../icons";
 import {
@@ -38,6 +39,7 @@ export default function ChatPage() {
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
+  const { confirm, dialog } = useConfirm();
 
   function refreshSessions() {
     listSessions().then(setSessions).catch(() => {});
@@ -89,7 +91,12 @@ export default function ChatPage() {
   }
 
   async function onDeleteSession(id: string, title: string) {
-    if (!confirm(`删除会话「${title || id}」？此操作不可撤销。`)) return;
+    const ok = await confirm({
+      title: "删除会话",
+      message: `「${title || id}」将被永久删除，此操作不可撤销。`,
+      confirmLabel: "删除",
+    });
+    if (!ok) return;
     await deleteSession(id);
     if (id === sessionId) newChat();
     refreshSessions();
@@ -258,6 +265,7 @@ export default function ChatPage() {
           </span>
         </button>
       </div>
+      <ConfirmDialog {...dialog} />
     </div>
   );
 }
