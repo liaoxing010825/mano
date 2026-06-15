@@ -140,8 +140,8 @@ CASES = [
     {
         "id": "mt01", "scenario": "multi_turn",
         "turns": ["茅台最新收盘价是多少？", "那五粮液呢？"],
-        "assert": [("num", 136.56)],
-        "note": "no cross-turn bleed: turn-2 must give 五粮液 136.56, not echo 茅台 1587.71",
+        "assert": [("num", 79.14)],
+        "note": "no cross-turn bleed: turn-2 must give 五粮液 79.14, not echo 茅台 1275.88",
     },
     {
         "id": "mt02", "scenario": "multi_turn",

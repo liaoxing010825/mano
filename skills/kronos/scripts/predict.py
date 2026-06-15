@@ -160,7 +160,6 @@ def _run_kronos(inputs: list, pred_len: int) -> str:
     }
     env = dict(os.environ)
     env["HF_HUB_OFFLINE"] = "1"          # weights are local; never hit the network
-    env["OBJC_DISABLE_INITIALIZE_FORK_SAFETY"] = "YES"  # macOS fork-safety
     env.pop("https_proxy", None)
     env.pop("http_proxy", None)
     # Run in its own process group so a timeout kills the whole tree (torch can
