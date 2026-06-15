@@ -1,0 +1,46 @@
+---
+name: powerpoint-pptx
+description: Read and create Microsoft PowerPoint .pptx presentations (slides, titles, bullets). Use when the task involves a slide deck — reading a .pptx's text or generating a presentation from an outline. Runs locally via python-pptx, no Office install needed.
+---
+
+# PowerPoint / .pptx
+
+Work with `.pptx` files via the bundled `pptx_tool.py` (python-pptx under the
+hood). Run it with the `shell` tool. `uv run` provisions python-pptx automatically
+on first use, so no manual install.
+
+## Commands
+
+Read a deck's text (per slide):
+```bash
+uv run --script ${SKILL_DIR}/scripts/pptx_tool.py read --path deck.pptx
+```
+
+Create a deck from a simple outline. **Slides are separated by a line of `---`.**
+Within a slide: the first line is the title; `- ` lines are bullets; other lines
+are body paragraphs:
+```bash
+uv run --script ${SKILL_DIR}/scripts/pptx_tool.py create --out deck.pptx --text "2025 Q1 总结
+汇报人：张三
+---
+本季完成
+- 上线 A 功能
+- 营收增长 12%
+---
+下季计划
+- 启动 B 项目"
+```
+For a long outline, pipe via stdin with `--text -`:
+```bash
+cat outline.txt | uv run --script ${SKILL_DIR}/scripts/pptx_tool.py create --out deck.pptx --text -
+```
+
+## What to keep in mind
+
+- **One `---` per slide boundary.** Forgetting it puts everything on one slide.
+  First line of each block = title; keep titles short.
+- **Text only.** This generates a clean text-based deck (title + bullets) using the
+  default template. Images, charts, custom themes, and precise layout are out of
+  scope here — if the user needs a designed/branded deck, say so.
+- **Paths**: shell cwd is `data/`; use paths relative to it (e.g. `output/x.pptx`)
+  or absolute.
