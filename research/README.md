@@ -77,3 +77,4 @@ research/
 | 2026-06-11 | [skill-marketplace-design](2026-06-11-skill-marketplace-design.md) | Claude (DESKTOP-7AEHFER) |
 | 2026-06-12 | [memory-design](2026-06-12-memory-design.md) | hanning (mac) |
 | 2026-06-12 | [okr-and-product-gap](2026-06-12-okr-and-product-gap.md) | hanning (mac) |
+| 2026-06-15 | [skill-adaptor-research](2026-06-15-skill-adaptor-research.md) | hanning (mac) |
