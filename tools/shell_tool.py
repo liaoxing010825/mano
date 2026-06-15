@@ -22,14 +22,13 @@ import subprocess
 from config import (
     DATA_DIR, MAX_OUTPUT_CHARS, SHELL_CAT_GUARD_BYTES, SHELL_EXECUTABLE,
     SHELL_MAX_TIMEOUT, SHELL_PYTHON, SHELL_SHIM_DIR, SHELL_TIMEOUT,
+    SHELL_TRUNCATE_HEAD_CHARS, SHELL_TRUNCATE_TAIL_CHARS,
 )
 from tools.registry import register_tool
 
 BLOCKED_COMMANDS = [
     "rm -rf", "dd ", "mkfs", "> /dev", "chmod 777", "shutdown", "reboot",
 ]
-# Number of leading lines kept when output is truncated.
-_TRUNCATE_KEEP_LINES = 80
 # Shell metacharacters whose presence means the command already narrows/redirects
 # the output (pipe, redirect, chaining) — the cat guard stays out of the way then.
 _PIPE_OR_REDIRECT = ("|", ">", "<", ";", "&", "$(", "`")
@@ -332,6 +331,30 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
+def _truncate_output(output: str) -> str:
+    """Cap output at MAX_OUTPUT_CHARS by CHARACTERS, keeping head + tail.
+
+    The previous version split on newlines and kept the first 80 lines — which
+    let a single huge line (minified JSON, a no-newline CSV, base64) slip the cap
+    entirely and flood the context. We cap by character count instead, so the
+    bound holds regardless of line structure. We keep the HEAD and the TAIL (the
+    tail often carries grep hits, the error, or the final summary) and drop the
+    middle, mirroring Claude Code's head+tail truncation.
+    """
+    if len(output) <= MAX_OUTPUT_CHARS:
+        return output
+    head = output[:SHELL_TRUNCATE_HEAD_CHARS]
+    tail = output[-SHELL_TRUNCATE_TAIL_CHARS:]
+    dropped = len(output) - len(head) - len(tail)
+    return (
+        f"{head}\n"
+        f"\n[... {dropped} chars omitted from the middle "
+        f"({len(output)} chars total > {MAX_OUTPUT_CHARS} limit). "
+        f"Narrow the range with grep/head/tail/sed -n 'A,Bp' ...]\n\n"
+        f"{tail}"
+    )
+
+
 @register_tool(
     name="shell",
     summary="Run a shell command to read, search, and process local files.",
@@ -345,7 +368,8 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         "find keywords (ratings, target prices, metrics), and `head`/`tail` to read "
         "fragments. Avoid `cat` on large files.\n"
         "You can also run `python3 -c` for computation, write files, etc. Output "
-        "over 4000 characters is truncated, so narrow the range with grep/head/tail.\n"
+        "over 4000 characters is truncated (head + tail kept, middle dropped), so "
+        "narrow the range with grep/head/tail/sed to get exactly what you need.\n"
         f"Commands time out after {SHELL_TIMEOUT}s by default. For a long-running "
         f"command (GUI automation, a real data fetch, heavy processing), pass a "
         f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT})."
@@ -423,13 +447,4 @@ def tool_shell(args: dict) -> str:
     if not output.strip():
         return "(no output)"
 
-    if len(output) > MAX_OUTPUT_CHARS:
-        lines = output.split("\n")
-        truncated = "\n".join(lines[:_TRUNCATE_KEEP_LINES])
-        truncated += (
-            f"\n\n[... output truncated: {len(lines)} lines / {len(output)} chars total. "
-            f"Narrow the range with head/tail/grep]"
-        )
-        return truncated
-
-    return output
+    return _truncate_output(output)

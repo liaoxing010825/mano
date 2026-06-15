@@ -82,7 +82,13 @@ def resolve_backend(name: str | None) -> dict:
 MAX_TURNS = 20                  # max tool-call turns
 MAX_CONTEXT_TOKENS = 30000      # context token ceiling
 COMPACT_THRESHOLD = 0.8         # compact at 80% of the ceiling
-MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold
+MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold (chars, hard cap)
+# When output exceeds MAX_OUTPUT_CHARS we keep the HEAD and the TAIL (the tail
+# often holds grep hits / the error / the final summary line) and drop the
+# middle, mirroring Claude Code's head+tail truncation. These two budgets sum to
+# MAX_OUTPUT_CHARS; the dropped middle is replaced by a one-line marker.
+SHELL_TRUNCATE_HEAD_CHARS = 2500
+SHELL_TRUNCATE_TAIL_CHARS = 1500
 # A bare `cat` of a file larger than this returns guidance (targeted-read
 # templates) instead of dumping/truncating it — mirrors Claude Code's Read tool,
 # where hitting a limit teaches the model the next step rather than flooding the
