@@ -22,10 +22,10 @@ export default function Sidebar({
             <span className="absolute inline-flex h-full w-full rounded-full bg-term-up opacity-60 animate-ping" />
             <span className="relative inline-flex h-2 w-2 rounded-full bg-term-up" />
           </span>
-          <h1 className="text-[15px] font-semibold tracking-tight">mano-alto</h1>
-          <span className="text-[10px] text-term-faint tracking-widest font-mono">TERMINAL</span>
+          <h1 className="text-[15px] font-semibold tracking-wide">MANO·ALTO</h1>
+          <span className="text-[10px] text-term-faint tracking-widest font-mono">AGENT</span>
         </div>
-        <div className="text-xs text-term-muted mt-1">金融研究 Agent</div>
+        <div className="text-xs text-term-muted mt-1">端侧私人助手</div>
         <button
           onClick={onNew}
           className="mt-3 w-full flex items-center justify-center gap-1.5 bg-term-accent/15 text-term-accent border border-term-accent/30 rounded-lg py-2 text-sm font-medium hover:bg-term-accent/25 transition"

@@ -151,7 +151,7 @@ export default function Composer({
                 submit();
               }
             }}
-            placeholder="问点什么，例如：用量化模型预测茅台走势…"
+            placeholder="说点什么，例如：帮我整理今天的待办，或预测茅台走势…"
             className="flex-1 bg-transparent resize-none outline-none py-1.5 leading-relaxed text-term-text placeholder:text-term-faint max-h-[200px]"
           />
           <div className="flex items-center gap-1.5 shrink-0">

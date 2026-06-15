@@ -15,8 +15,8 @@ const FIELDS: {
   {
     key: "about_user",
     prompt: "whoami",
-    label: "你是谁？角色、关注的板块、专长",
-    placeholder: "量化研究员，主要看白酒和食品饮料板块",
+    label: "你是谁？职业、日常工作、专长或兴趣",
+    placeholder: "证券研究员，平时做行业分析，也爱整理读书笔记",
   },
   {
     key: "about_assistant",
@@ -59,7 +59,7 @@ export default function OnboardingPage({ onDone }: { onDone: () => void }) {
         <div className="w-full max-w-2xl font-mono">
           {/* boot header */}
           <div className="boot-line text-[11px] text-term-faint tracking-widest mb-6" style={delay()}>
-            MANO-ALTO · 金融研究终端 v1
+            MANO·ALTO · 端侧私人助手 v1
           </div>
 
           <h1

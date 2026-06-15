@@ -244,10 +244,10 @@ export default function ChatPage() {
 // Terminal-style welcome screen for an empty chat — a boot banner, a blinking
 // prompt, and clickable example commands that fire a query immediately.
 const EXAMPLES = [
+  "帮我整理一下今天的待办，按优先级排",
+  "把这段会议记录总结成要点和行动项",
   "用量化模型预测茅台未来走势",
-  "对比茅台、五粮液、洋河的估值分位",
-  "洋河最近的一致预期目标价和评级",
-  "准备白酒板块的晨会要点",
+  "查一下洋河最近的一致预期和评级",
 ];
 
 function EmptyState({ onPick }: { onPick: (q: string) => void }) {
@@ -256,7 +256,7 @@ function EmptyState({ onPick }: { onPick: (q: string) => void }) {
   return (
     <div className="font-mono mt-[14vh] mb-8">
       <div className="boot-line text-[11px] text-term-faint tracking-widest mb-3" style={delay()}>
-        MANO-ALTO · 金融研究终端
+        MANO·ALTO · 端侧私人助手
       </div>
       <h2
         className="boot-line cursor-blink text-3xl font-semibold text-term-text leading-tight mb-3"
@@ -265,7 +265,7 @@ function EmptyState({ onPick }: { onPick: (q: string) => void }) {
         准备就绪
       </h2>
       <p className="boot-line text-sm text-term-muted mb-8" style={delay()}>
-        <span className="text-term-up">$</span> 描述你的研究任务，agent 会自主取数、分析、出结论。
+        <span className="text-term-up">$</span> 说说你想做什么，agent 会自主调用工具、分析、给出结果。
       </p>
 
       <div className="boot-line grid grid-cols-1 sm:grid-cols-2 gap-2.5" style={delay()}>

@@ -99,7 +99,7 @@ export default function SkillsPage() {
         <div className="flex items-center justify-between px-6 py-4 border-b border-term-border">
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
-              <span className="text-[12px] text-term-faint tracking-widest">mano-alto</span>
+              <span className="text-[12px] text-term-faint tracking-widest">MANO·ALTO</span>
               <span className="text-term-accent select-none">/</span>
               <span className="text-[15px] text-term-text font-semibold">skills</span>
               <span className="text-[11px] text-term-faint">
