@@ -1,5 +1,6 @@
 ---
 name: word-docx
+tag: 报告
 description: Read, create, and edit Microsoft Word .docx files (text, headings, bullets, tables). Use when the task involves a .docx — reading its contents, generating a Word document, or replacing text in one. Runs locally via python-docx, no Office install needed.
 ---
 

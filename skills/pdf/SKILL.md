@@ -1,5 +1,6 @@
 ---
 name: pdf
+tag: 文档
 description: Extract text and tables from PDFs, and merge or split PDF files. Use when the task involves a .pdf — reading its text/tables, combining PDFs, or pulling out a page range. Runs locally via pypdf + pdfplumber, no external service.
 ---
 

@@ -74,10 +74,27 @@ def set_backend(name: str) -> dict:
 def estimate_tokens(messages: list) -> int:
     """Cheap local estimate, used only before the first server count exists.
 
-    Mixed CN/EN: ~0.6 token per character is a rough upper bound.
+    Mixed CN/EN: ~0.6 token per character is a rough upper bound. Image blocks
+    are charged a flat IMAGE_TOKEN_COST instead of counting their base64 chars
+    (which would be huge and trigger spurious compaction).
     """
-    total_chars = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
-    return int(total_chars * 0.6)
+    from images import IMAGE_TOKEN_COST, is_image_url_block
+    total_chars = 0
+    images = 0
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            for b in content:
+                if is_image_url_block(b):
+                    images += 1
+                else:
+                    total_chars += len(json.dumps(b, ensure_ascii=False))
+            # account for the message envelope (role, tool_call_id, etc.)
+            total_chars += len(json.dumps({k: v for k, v in m.items() if k != "content"},
+                                          ensure_ascii=False))
+        else:
+            total_chars += len(json.dumps(m, ensure_ascii=False))
+    return int(total_chars * 0.6) + images * IMAGE_TOKEN_COST
 
 
 # ========== compaction ==========
@@ -122,7 +139,11 @@ def compact(messages: list) -> list:
         f"Intermediate results are saved in local files; inspect them with shell.]"
     )
     summary_msg = {"role": "system", "content": summary}
-    return [system, user, summary_msg] + recent
+    # Drop base64 images from the kept tail too: an image is one-shot context, no
+    # need to keep re-sending it (and its base64) every turn after compaction.
+    from images import strip_images
+    pruned = [{**m, "content": strip_images(m.get("content"))} for m in recent]
+    return [system, user, summary_msg] + pruned
 
 
 # ========== assistant message serialization ==========
@@ -205,7 +226,7 @@ class Conversation:
         self.peak_tokens = peak_tokens if peak_tokens else estimate_tokens(self.messages)
         self.last_timings: dict | None = None   # last backend speed reading
 
-    def send(self, user_input: str):
+    def send(self, user_input: str, images: list | None = None):
         """Run one user turn. Generator yielding event dicts:
 
           {"type": "tool_call",   "tool", "args", "turn"}
@@ -214,10 +235,22 @@ class Conversation:
           {"type": "final",       "text", "turns", "tool_calls", "peak_tokens"}
           {"type": "error",       "text"}
 
+        `images` (optional) is a list of local image paths the user attached; they
+        ride in the first user message as image_url blocks so the model sees them.
+
         The final assistant answer is appended to history before "final" is
         yielded, making follow-up turns coherent.
         """
-        self.messages.append({"role": "user", "content": user_input})
+        if images:
+            from images import image_block, resolve_image
+            blocks = [{"type": "text", "text": user_input}] if user_input else []
+            for p in images:
+                abs_path, err = resolve_image(p)
+                if abs_path:
+                    blocks.append(image_block(abs_path))
+            self.messages.append({"role": "user", "content": blocks or user_input})
+        else:
+            self.messages.append({"role": "user", "content": user_input})
 
         turn_count = 0
         tool_calls_made = 0
@@ -286,14 +319,32 @@ class Conversation:
 
                 result, _parse_ok = _execute_tool_call(tc, recent_calls)
 
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "name": tc.function.name,
-                    "content": result,
-                })
-                yield {"type": "tool_result", "tool": tc.function.name,
-                       "result": result, "turn": turn_count}
+                # view_image returns a sentinel dict: build a tool message whose
+                # content carries an image_url block so the model actually SEES
+                # the image (the gateway accepts an image block in a tool message).
+                # Everything else returns a plain string.
+                from images import image_block
+                from tools.view_image import IMAGE_RESULT_KEY
+                if isinstance(result, dict) and IMAGE_RESULT_KEY in result:
+                    img_path = result[IMAGE_RESULT_KEY]
+                    note = result.get("text", "(image loaded)")
+                    self.messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.function.name,
+                        "content": [{"type": "text", "text": note}, image_block(img_path)],
+                    })
+                    yield {"type": "tool_result", "tool": tc.function.name,
+                           "result": note, "image": img_path, "turn": turn_count}
+                else:
+                    self.messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.function.name,
+                        "content": result,
+                    })
+                    yield {"type": "tool_result", "tool": tc.function.name,
+                           "result": result, "turn": turn_count}
 
             turn_count += 1
 

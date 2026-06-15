@@ -112,16 +112,19 @@ def append_turn(session: dict, user: str, events: list, final: str, stats: dict,
     save_session(session)
 
 
-def start_turn(session: dict, user: str) -> None:
+def start_turn(session: dict, user: str, images: list | None = None) -> None:
     """Open a new turn and persist immediately, so a session is archived the
     moment its task starts (not only after the whole turn finishes).
 
     Appends a placeholder turn (final/events empty); update_turn() then overwrites
-    this same last turn as work progresses — so one turn stays one record."""
+    this same last turn as work progresses — so one turn stays one record.
+    `images` are paths (relative to data/) the user attached, kept for re-render."""
     if not session.get("title"):
-        session["title"] = (user[:40] + "…") if len(user) > 40 else user
+        title_src = user or "(图片)"
+        session["title"] = (title_src[:40] + "…") if len(title_src) > 40 else title_src
     session["turns"].append({
         "user": user,
+        "images": images or [],
         "events": [],
         "final": "",
         "stats": {},
@@ -133,14 +136,19 @@ def update_turn(session: dict, events: list, final: str, stats: dict,
                 messages: list, peak_tokens: int) -> None:
     """Overwrite the in-progress (last) turn and persist. Called at each tool
     result for incremental archiving, and once more at turn end with the final
-    answer. Expects a prior start_turn (falls back to appending if none)."""
+    answer. Expects a prior start_turn (falls back to appending if none).
+
+    Strips base64 image data out of the persisted `messages` (keeps a tiny
+    placeholder) so session files don't balloon — the image already did its job
+    in-flight; a reloaded session doesn't need to re-send it to the model."""
+    from images import strip_images
     patch = {"events": events, "final": final, "stats": stats}
     if session.get("turns"):
         session["turns"][-1].update(patch)
     else:  # defensive: no open turn — shouldn't happen after start_turn
         patch["user"] = ""
         session["turns"].append(patch)
-    session["messages"] = messages
+    session["messages"] = [{**m, "content": strip_images(m.get("content"))} for m in messages]
     session["peak_tokens"] = peak_tokens
     save_session(session)
 

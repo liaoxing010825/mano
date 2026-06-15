@@ -30,8 +30,12 @@ USER_SKILLS_DIR = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills")
 # shared across sessions and surviving restarts. Absent key => enabled (so new /
 # built-in skills default ON). Only DISABLED skills need an explicit entry.
 _ENABLED_FILE = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills_enabled.json")
+# Per-skill tag overrides ({name: "tag"}). Built-in skills declare their tag in
+# SKILL.md frontmatter; uploaded skills get a tag chosen at upload time, stored
+# here (so we never rewrite the user's SKILL.md). This file wins over frontmatter.
+_TAGS_FILE = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills_tags.json")
 
-# name -> {"description", "when_to_use", "path", "source", "enabled"}
+# name -> {"description", "when_to_use", "path", "source", "enabled", "tag"}
 _REGISTRY: dict[str, dict] = {}
 
 
@@ -52,11 +56,49 @@ def _save_enabled(enabled: dict) -> None:
         json.dump(enabled, f, ensure_ascii=False, indent=2)
 
 
+# Default tag when a skill declares none (frontmatter + override both empty).
+DEFAULT_TAG = "其他"
+
+
+def _load_tags() -> dict:
+    """Load the {name: tag} override map. Missing/corrupt -> empty."""
+    try:
+        with open(_TAGS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_tags(tags: dict) -> None:
+    os.makedirs(os.path.dirname(_TAGS_FILE), exist_ok=True)
+    with open(_TAGS_FILE, "w", encoding="utf-8") as f:
+        json.dump(tags, f, ensure_ascii=False, indent=2)
+
+
+def set_tag(name: str, tag: str) -> tuple[bool, str]:
+    """Set a skill's tag override (persisted) and update the live registry."""
+    if name not in _REGISTRY:
+        return False, f"skill '{name}' not found"
+    tag = (tag or "").strip() or DEFAULT_TAG
+    tags = _load_tags()
+    tags[name] = tag
+    _save_tags(tags)
+    _REGISTRY[name]["tag"] = tag
+    return True, f"tagged '{name}' as {tag}"
+
+
 def _parse_frontmatter(text: str) -> tuple[dict, str]:
     """Split a SKILL.md into (frontmatter dict, body markdown).
 
-    Supports a minimal YAML subset: `key: value` lines between leading `---`
-    fences. No nested structures (not needed for skill metadata).
+    clawhub skills use STANDARD YAML frontmatter — block scalars (`description: |`
+    spanning lines), nested maps (`metadata:`), quoted strings, etc. We parse with
+    PyYAML when available (full compatibility), and fall back to a minimal
+    single-line `key: value` parser when it isn't (the agent's main process only
+    hard-depends on `openai`, so PyYAML may be absent on a stripped on-device box).
+    Nested values are flattened to their string form for the few keys we read
+    (name/description/tag/...), and a missing top-level value falls back into the
+    `metadata:` map if present (some skills nest description there).
     """
     if not text.startswith("---"):
         return {}, text
@@ -66,17 +108,55 @@ def _parse_frontmatter(text: str) -> tuple[dict, str]:
     raw_fm = text[3:end].strip()
     body = text[end + 4:].lstrip("\n")
 
-    fm: dict = {}
-    for line in raw_fm.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or ":" not in line:
+    # Preferred path: real YAML (handles block scalars / nesting / quotes).
+    try:
+        import yaml
+        data = yaml.safe_load(raw_fm)
+        if isinstance(data, dict):
+            fm: dict = {}
+            meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+            for k, v in {**meta, **data}.items():  # top-level wins over metadata
+                if isinstance(v, (dict, list)):
+                    continue  # skip structures we don't read as scalars
+                if v is not None:
+                    fm[str(k)] = str(v).strip()
+            return fm, body
+    except Exception:  # noqa: BLE001 - no PyYAML, or malformed YAML -> simple fallback
+        pass
+
+    # Fallback: lenient line parser for non-standard / malformed frontmatter that
+    # PyYAML rejects (some uploaded skills have e.g. misindented keys). Handles
+    # `key: value`, `key: |` block scalars (collect following indented lines), and
+    # ignores deeper-nested map values we don't read.
+    fm = {}
+    lines = raw_fm.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        i += 1
+        if not stripped or stripped.startswith("#") or ":" not in stripped:
             continue
-        key, _, value = line.partition(":")
-        fm[key.strip()] = value.strip().strip('"').strip("'")
+        key, _, value = stripped.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if value in ("|", ">", "|-", ">-", "|+", ">+"):
+            # Block scalar: gather subsequent more-indented lines as the value.
+            base_indent = len(line) - len(line.lstrip())
+            block = []
+            while i < len(lines):
+                nxt = lines[i]
+                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= base_indent:
+                    break
+                block.append(nxt.strip())
+                i += 1
+            fm[key] = " ".join(b for b in block if b).strip()
+        else:
+            fm[key] = value.strip('"').strip("'")
     return fm, body
 
 
-def _scan_dir(base: str, source: str, enabled: dict) -> None:
+def _scan_dir(base: str, source: str, enabled: dict, tag_overrides: dict) -> None:
     """Register every <base>/<entry>/SKILL.md. Skips a skill whose name is already
     registered (built-in scanned first, so it wins on clash — protects core skills
     like wind from being shadowed by an upload)."""
@@ -97,11 +177,15 @@ def _scan_dir(base: str, source: str, enabled: dict) -> None:
         # args); `arguments` names positional args for $name substitution.
         arg_names = [a for a in (fm.get("arguments", "") or "").replace(",", " ").split()
                      if a and not a.isdigit()]
+        # Tag: override file wins (uploads pick a tag), else frontmatter, else default.
+        tag = (tag_overrides.get(name) or fm.get("tag", "") or fm.get("tags", "")
+               or DEFAULT_TAG).strip() or DEFAULT_TAG
         _REGISTRY[name] = {
             "description": fm.get("description", ""),
             "when_to_use": fm.get("when-to-use", fm.get("when_to_use", "")),
             "argument_hint": fm.get("argument-hint", fm.get("argument_hint", "")),
             "argument_names": arg_names,
+            "tag": tag,
             "path": skill_md,
             "source": source,
             "enabled": enabled.get(name, True),  # absent => on
@@ -112,8 +196,9 @@ def _scan() -> None:
     """Discover skills from the built-in dir, then the user dir."""
     _REGISTRY.clear()
     enabled = _load_enabled()
-    _scan_dir(SKILLS_DIR, "builtin", enabled)   # built-in first -> wins on name clash
-    _scan_dir(USER_SKILLS_DIR, "user", enabled)
+    tag_overrides = _load_tags()
+    _scan_dir(SKILLS_DIR, "builtin", enabled, tag_overrides)   # built-in first -> wins on name clash
+    _scan_dir(USER_SKILLS_DIR, "user", enabled, tag_overrides)
 
 
 def rescan() -> None:
@@ -164,10 +249,10 @@ def get_skill_names() -> list[str]:
 
 
 def list_skills() -> list[dict]:
-    """Summaries for the UI: name, description, source, runnable, enabled."""
+    """Summaries for the UI: name, description, source, tag, enabled."""
     return [
         {"name": n, "description": m["description"], "source": m.get("source", "builtin"),
-         "enabled": m.get("enabled", True)}
+         "tag": m.get("tag", DEFAULT_TAG), "enabled": m.get("enabled", True)}
         for n, m in _REGISTRY.items()
     ]
 

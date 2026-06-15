@@ -1,5 +1,6 @@
 ---
 name: powerpoint-pptx
+tag: 报告
 description: Read and create Microsoft PowerPoint .pptx presentations (slides, titles, bullets). Use when the task involves a slide deck — reading a .pptx's text or generating a presentation from an outline. Runs locally via python-pptx, no Office install needed.
 ---
 

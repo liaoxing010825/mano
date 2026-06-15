@@ -1,5 +1,6 @@
 ---
 name: kronos
+tag: 金融
 description: Run the Kronos quant model on standardized OHLCV price data to get a bullish/neutral/bearish trading signal with confidence. Use this skill WHENEVER the user wants a quant signal, price forecast, or model-based trading view.
 ---
 

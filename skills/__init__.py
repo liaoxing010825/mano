@@ -7,6 +7,7 @@ conversation; the model runs any bundled scripts via the shell tool, following t
 commands documented in that body. See registry.py for the loading mechanics.
 """
 from skills.registry import (  # noqa: F401
+    DEFAULT_TAG,
     USER_SKILLS_DIR,
     any_enabled_takes_args,
     delete_user_skill,
@@ -19,9 +20,11 @@ from skills.registry import (  # noqa: F401
     list_skills,
     rescan,
     set_enabled,
+    set_tag,
 )
 
 __all__ = [
+    "DEFAULT_TAG",
     "USER_SKILLS_DIR",
     "any_enabled_takes_args",
     "delete_user_skill",
@@ -34,4 +37,5 @@ __all__ = [
     "list_skills",
     "rescan",
     "set_enabled",
+    "set_tag",
 ]

@@ -15,6 +15,7 @@ from tools.registry import (  # noqa: F401
 # Import to register (order determines schema order in the list).
 from tools import shell_tool  # noqa: F401, E402
 from tools import skill_tool  # noqa: F401, E402
+from tools import view_image  # noqa: F401, E402
 
 __all__ = [
     "dispatch",

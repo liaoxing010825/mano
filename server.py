@@ -33,6 +33,43 @@ WEB_DIR = os.path.join(BASE_DIR, "web")
 WEB_DIST = os.path.join(WEB_DIR, "dist")   # built React app (preferred when present)
 PORT = int(os.environ.get("PORT", "8800"))
 
+# Web-attached images land here (under data/, so /api/file can serve them back to
+# the UI and view_image can read them). Returned as paths relative to data/.
+_UPLOAD_DIR = os.path.join(config.DATA_DIR, "uploads")
+_IMG_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
+            "image/gif": ".gif", "image/bmp": ".bmp"}
+_seq = [0]
+
+
+def _save_uploaded_images(items: list) -> list:
+    """Decode web-composer images (data URLs or raw base64) to data/uploads/ and
+    return their paths relative to data/. Base64 stays out of the chat history —
+    only these paths are passed on and persisted."""
+    import base64
+    if not items:
+        return []
+    os.makedirs(_UPLOAD_DIR, exist_ok=True)
+    out = []
+    for it in items:
+        if not isinstance(it, str) or not it:
+            continue
+        mime, b64 = "image/png", it
+        if it.startswith("data:"):
+            head, _, b64 = it.partition(",")
+            mime = head[5:].split(";", 1)[0] or "image/png"
+        ext = _IMG_EXT.get(mime, ".png")
+        try:
+            raw = base64.b64decode(b64)
+        except Exception:  # noqa: BLE001
+            continue
+        _seq[0] += 1
+        name = f"up_{int(time.time())}_{_seq[0]}{ext}"
+        with open(os.path.join(_UPLOAD_DIR, name), "wb") as f:
+            f.write(raw)
+        out.append(f"uploads/{name}")
+    return out
+
+
 # session_id -> {"convo": Conversation, "record": dict, "lock": Lock}
 # `record` is the persisted session dict (store schema); convo is rehydrated from it.
 _SESSIONS: dict[str, dict] = {}
@@ -233,6 +270,16 @@ class Handler(BaseHTTPRequestHandler):
             with open(target, "wb") as f:
                 f.write(data)
 
+        # 3b. Tag chosen at upload time (override file wins over frontmatter).
+        #     Persist it BEFORE rescan so the scan reads it. Falls back to the
+        #     SKILL.md's own tag, else the default.
+        tag = (payload.get("tag") or fm.get("tag") or "").strip()
+        if tag:
+            from skills.registry import _load_tags, _save_tags
+            tags = _load_tags()
+            tags[name] = tag
+            _save_tags(tags)
+
         # 4. Reload registry so the skill is immediately usable.
         skills_pkg.rescan()
         self._send_json({"ok": True, "name": name,
@@ -425,6 +472,17 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isfile(full):
             self._send_json({"error": "file not found"}, status=404)
             return
+        # raw=1 → serve the file's bytes (used to render saved images in the UI).
+        if (qs.get("raw") or [""])[0] == "1":
+            ext = os.path.splitext(full)[1].lower()
+            ctype = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}.get(
+                         ext, "application/octet-stream")
+            with open(full, "rb") as f:
+                body = f.read()
+            self._send_headers(200, ctype, {"Cache-Control": "max-age=3600"})
+            self.wfile.write(body)
+            return
         max_lines, max_bytes = 200, 60_000
         try:
             with open(full, "r", encoding="utf-8", errors="replace") as f:
@@ -523,7 +581,12 @@ class Handler(BaseHTTPRequestHandler):
         message = (payload.get("message") or "").strip()
         session_id, session = _get_session(payload.get("session_id"))
 
-        if not message:
+        # Optional attached images (base64 data URLs or raw base64 from the web
+        # composer). Decode to data/uploads/ and pass the PATHS to send() — base64
+        # never enters the persisted history.
+        image_paths = _save_uploaded_images(payload.get("images") or [])
+
+        if not message and not image_paths:
             self._send_headers(400, "text/plain; charset=utf-8")
             self.wfile.write(b"empty message")
             return
@@ -549,11 +612,11 @@ class Handler(BaseHTTPRequestHandler):
             # turn and persist now, so it appears in /api/sessions immediately and
             # survives a mid-turn crash. update_turn() overwrites this same turn.
             try:
-                store.start_turn(record, message)
+                store.start_turn(record, message, images=image_paths)
             except Exception:  # noqa: BLE001 - never let persistence break the response
                 pass
             try:
-                for event in convo.send(message):
+                for event in convo.send(message, images=image_paths):
                     if event["type"] == "final":
                         final_text = event.get("text", "")
                         stats = {"turns": event.get("turns"),

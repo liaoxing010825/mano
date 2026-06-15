@@ -1,5 +1,6 @@
 ---
 name: wind
+tag: 金融
 description: Fetch Chinese-market financial data from the Wind terminal (quotes, intraday bars, valuations, fundamentals, realtime snapshots, indices). Use when the user asks for stock prices, PE/PB/PS, ROE, market cap, dividend yield, OHLCV bars, or any A-share / HK / index data.
 ---
 

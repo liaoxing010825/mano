@@ -1,5 +1,6 @@
 ---
 name: excel-xlsx
+tag: 报告
 description: Read, create, and convert Microsoft Excel .xlsx files and CSV (sheets, rows, cells). Use when the task involves a spreadsheet — reading an .xlsx, building one from data, or moving between .xlsx and CSV. Runs locally via openpyxl, no Excel install needed.
 ---
 
