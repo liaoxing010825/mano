@@ -3,6 +3,7 @@
 Phase 1 (cloud validation) uses an OpenAI-compatible gateway. Migrating to the
 on-device daemon in Phase 2 means changing BASE_URL only.
 """
+import json
 import os
 import sys
 
@@ -14,6 +15,41 @@ import sys
 # Must be set before any thread/fork is created, so we set it at import time —
 # config.py is imported first by every entrypoint. Don't overwrite an explicit one.
 os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+
+# ========== local machine preferences (NOT in git) ==========
+# Per-box overrides live in ~/.mano-alto/config.json so this machine can default
+# to e.g. on-device + real data without touching the repo's committed defaults
+# (which stay cloud/mock for Mac/cloud dev). Keys: backend / wind / quant.
+#
+# Single mechanism: resolve here at import time and write the values into
+# os.environ, so every reader — this module's constants below AND the wind/kronos
+# scripts the model runs as shell subprocesses (they inherit os.environ via
+# tools/shell_tool.py) — sees one source of truth. Precedence:
+#     CLI arg  >  ~/.mano-alto/config.json  >  hardcoded constant (cloud / mock)
+# realized by only filling an env var that is NOT already set: a CLI arg (written
+# to env by the entrypoint's main() before the values are consumed) therefore
+# wins, and a missing/!invalid file leaves the constants as the final fallback.
+MANO_HOME = os.environ.get(
+    "MANO_HOME", os.path.join(os.path.expanduser("~"), ".mano-alto")
+)
+LOCAL_CONFIG_PATH = os.path.join(MANO_HOME, "config.json")
+
+
+def _apply_local_config():
+    try:
+        with open(LOCAL_CONFIG_PATH, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (FileNotFoundError, ValueError, OSError):
+        return
+    for key, env in (("backend", "AGENT_BACKEND"),
+                     ("wind", "WIND_MODE"),
+                     ("quant", "QUANT_MODE")):
+        val = cfg.get(key)
+        if val is not None and env not in os.environ:
+            os.environ[env] = str(val)
+
+
+_apply_local_config()
 
 # ========== model / API ==========
 # The gateway uses an OpenAI-compatible interface with unified auth; the key is
@@ -76,6 +112,23 @@ def resolve_backend(name: str | None) -> dict:
         "model": os.environ.get("AGENT_MODEL") or p["model"],
         "tool_call_mode": os.environ.get("TOOL_CALL_MODE") or p["tool_call_mode"],
     }
+
+
+def apply_cli_overrides(*, wind: str | None = None, quant: str | None = None):
+    """Apply --wind/--quant CLI args as the highest-precedence source.
+
+    Writes them into os.environ (so the wind/kronos shell subprocesses inherit
+    the choice) and syncs this module's mirror constants for the startup banner.
+    A None arg leaves the already-resolved value (file or constant) untouched.
+    Backend override is handled separately via agent.set_backend().
+    """
+    global WIND_MODE, QUANT_MODE
+    if wind:
+        os.environ["WIND_MODE"] = wind
+        WIND_MODE = wind
+    if quant:
+        os.environ["QUANT_MODE"] = quant
+        QUANT_MODE = quant
 
 
 # ========== agent guardrails ==========
@@ -158,10 +211,7 @@ SHELL_PYTHON = os.environ.get("SHELL_PYTHON", sys.executable)
 # Shim dir lives under the user home (like ~/.mano-alto/skills_enabled.json), NOT
 # in data/: data/ is the model's shell cwd and gets cleaned/regenerated, so a
 # shim there could be wiped by a model `rm` mid-session. User-level = outside the
-# model's reach + shared across sessions.
-MANO_HOME = os.environ.get(
-    "MANO_HOME", os.path.join(os.path.expanduser("~"), ".mano-alto")
-)
+# model's reach + shared across sessions. (MANO_HOME defined at top of file.)
 SHELL_SHIM_DIR = os.path.join(MANO_HOME, "shims")
 
 # ========== paths ==========
@@ -171,6 +221,14 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 # The shell tool's cwd is fixed to data/, so the agent uses paths relative to it,
 # e.g. wind/market/600519_SH_daily.csv, memory/history.md.
 SHELL_CWD = DATA_DIR
+
+# ========== wind skill (data source) ==========
+# mock  = read pre-generated files under data/wind/ (zero deps; for orchestration
+#         testing). real = call the live WindPy API (needs a logged-in Wind
+#         terminal + the "修复 Python 接口" plugin fix). The wind fetch script
+#         (skills/wind/scripts/fetch.py) reads WIND_MODE from env; this constant
+#         mirrors it for the parent process (startup banner / reuse).
+WIND_MODE = os.environ.get("WIND_MODE", "mock")
 
 # ========== kronos skill (quant) ==========
 # mock  = return fixed signals (zero deps; for testing agent orchestration).

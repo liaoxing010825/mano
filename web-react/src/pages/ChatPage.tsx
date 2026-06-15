@@ -231,6 +231,9 @@ export default function ChatPage() {
                           {t.stats.timings.ttft_ms != null && (
                             <Metric label="首字" value={`${Math.round(t.stats.timings.ttft_ms)}ms`} />
                           )}
+                          {t.stats.timings.cached_tokens ? (
+                            <Metric label="缓存" value={`${t.stats.timings.cached_tokens}`} />
+                          ) : null}
                         </>
                       )}
                     </div>
