@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { IconMic, IconSend, IconStop, IconSpinner } from "../icons";
+import { IconMic, IconSend, IconStop, IconSpinner, IconImage } from "../icons";
 import { transcribe, prewarmVoice } from "../api";
 
 // Cap voice recording length: voice input is for short commands, not long
@@ -53,7 +53,7 @@ export default function Composer({
   onStop,
 }: {
   busy: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string, images: string[]) => void;
   onStop: () => void;
 }) {
   const [text, setText] = useState("");
@@ -63,6 +63,8 @@ export default function Composer({
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const capTimerRef = useRef<number | null>(null);
+  const [images, setImages] = useState<string[]>([]); // data URLs of attached images
+  const fileRef = useRef<HTMLInputElement>(null);
 
   function grow() {
     const ta = taRef.current;
@@ -71,11 +73,26 @@ export default function Composer({
     ta.style.height = Math.min(ta.scrollHeight, 200) + "px";
   }
 
+  async function onPickImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    for (const f of files) {
+      if (!f.type.startsWith("image/")) continue;
+      const dataUrl = await new Promise<string>((res) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result as string);
+        r.readAsDataURL(f);
+      });
+      setImages((prev) => [...prev, dataUrl]);
+    }
+    e.target.value = "";
+  }
+
   function submit() {
     const t = text.trim();
-    if (!t || busy) return;
-    onSend(t);
+    if ((!t && images.length === 0) || busy) return;
+    onSend(t, images);
     setText("");
+    setImages([]);
     requestAnimationFrame(grow);
   }
 
@@ -136,6 +153,22 @@ export default function Composer({
   return (
     <div className="px-5 pt-3 pb-4">
       <div className="max-w-3xl mx-auto">
+        {images.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-2">
+            {images.map((src, i) => (
+              <div key={i} className="relative group">
+                <img src={src} alt="" className="h-16 w-16 object-cover rounded-lg border border-term-border" />
+                <button
+                  onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
+                  className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-term-panel2 border border-term-border text-term-muted hover:text-term-down flex items-center justify-center text-xs"
+                  title="移除"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex items-end gap-2 bg-term-panel border border-term-border rounded-3xl pl-4 pr-2 py-2 focus-within:border-term-accent/60 transition">
           <textarea
             ref={taRef}
@@ -146,15 +179,35 @@ export default function Composer({
               grow();
             }}
             onKeyDown={(e) => {
+              // While an IME is composing (Chinese/Japanese/Korean), Enter is
+              // confirming a candidate — not sending. `isComposing` (or the
+              // legacy keyCode 229) tells us to let the IME consume it.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 submit();
               }
             }}
-            placeholder="说点什么，例如：帮我整理今天的待办，或预测茅台走势…"
+            placeholder="说点什么，或加张图让我看…"
             className="flex-1 bg-transparent resize-none outline-none py-1.5 leading-relaxed text-term-text placeholder:text-term-faint max-h-[200px]"
           />
           <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={onPickImages}
+            />
+            <button
+              onClick={() => fileRef.current?.click()}
+              disabled={busy}
+              title="添加图片"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-term-muted hover:bg-term-panel2 hover:text-term-text transition disabled:opacity-50"
+            >
+              <IconImage className="w-[19px] h-[19px]" />
+            </button>
             <button
               onClick={toggleMic}
               disabled={transcribing}

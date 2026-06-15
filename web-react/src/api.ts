@@ -51,6 +51,7 @@ export interface SkillSummary {
   name: string;
   description: string;
   source: "builtin" | "user";
+  tag: string;
   enabled: boolean;
 }
 
@@ -93,11 +94,12 @@ export async function uploadSkill(
   filename: string,
   kind: "md" | "zip",
   contentB64: string,
+  tag?: string,
 ): Promise<{ ok: boolean; name?: string; error?: string }> {
   const r = await fetch("/api/skills/upload", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename, kind, content_b64: contentB64 }),
+    body: JSON.stringify({ filename, kind, content_b64: contentB64, tag: tag || "" }),
   });
   return r.json();
 }
@@ -163,11 +165,12 @@ export async function streamChat(
   message: string,
   onEvent: (ev: ChatEvent) => void,
   signal?: AbortSignal,
+  images?: string[],
 ): Promise<void> {
   const resp = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session_id: sessionId, message }),
+    body: JSON.stringify({ session_id: sessionId, message, images: images || [] }),
     signal,
   });
   const reader = resp.body!.getReader();

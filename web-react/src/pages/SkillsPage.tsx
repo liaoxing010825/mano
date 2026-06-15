@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   listSkills,
   uploadSkill,
@@ -44,9 +44,42 @@ function Toggle({ on, onClick }: { on: boolean; onClick: () => void }) {
   );
 }
 
+/** A pill-style filter chip with an optional count badge. */
+function FilterChip({
+  label,
+  count,
+  active,
+  onClick,
+}: {
+  label: string;
+  count?: number;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`text-xs font-mono px-2.5 py-1 rounded-full border transition ${
+        active
+          ? "bg-term-accent/20 text-term-accent border-term-accent/50"
+          : "text-term-muted border-term-border hover:text-term-text hover:border-term-faint"
+      }`}
+    >
+      {label}
+      {count !== undefined && <span className="ml-1 text-term-faint">{count}</span>}
+    </button>
+  );
+}
+
 export default function SkillsPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // Preserve the chat session we came from so closing returns to it (not a new
+  // chat). The chat page reads ?sid= to restore the open session.
+  const sid = searchParams.get("sid");
+  const backToChat = () => navigate(sid ? `/?sid=${sid}` : "/");
   const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [activeTag, setActiveTag] = useState<string>("全部");
 
   async function refresh() {
     setSkills(await listSkills());
@@ -56,13 +89,32 @@ export default function SkillsPage() {
   }, []);
 
   const enabledCount = skills.filter((s) => s.enabled).length;
+  // Distinct content tags in display order (stable by first appearance).
+  const tags = Array.from(new Set(skills.map((s) => s.tag || "其他")));
+  const builtinCount = skills.filter((s) => s.source === "builtin").length;
+  const userCount = skills.filter((s) => s.source === "user").length;
+  // The active filter is one of: "全部", a source filter ("src:builtin" /
+  // "src:user"), or a content tag. Source filters are prefixed so they can't
+  // collide with a user-defined tag of the same name.
+  const matchesFilter = (s: SkillSummary) => {
+    if (activeTag === "全部") return true;
+    if (activeTag === "src:builtin") return s.source === "builtin";
+    if (activeTag === "src:user") return s.source === "user";
+    return (s.tag || "其他") === activeTag;
+  };
+  const shown = skills.filter(matchesFilter);
 
   async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Ask for a tag: suggest existing ones, allow a custom value.
+    const suggestion = tags.filter((t) => t !== "其他").join(" / ");
+    const tag = (
+      prompt(`给这个 skill 选个分类标签（已有：${suggestion || "无"}），可自定义：`, "") || ""
+    ).trim();
     const kind = file.name.toLowerCase().endsWith(".zip") ? "zip" : "md";
     const b64 = await fileToB64(file);
-    const res = await uploadSkill(file.name, kind, b64);
+    const res = await uploadSkill(file.name, kind, b64, tag);
     if (!res.ok) alert("添加失败: " + (res.error || "unknown"));
     e.target.value = "";
     refresh();
@@ -111,17 +163,50 @@ export default function SkillsPage() {
             </div>
           </div>
           <button
-            onClick={() => navigate("/")}
+            onClick={backToChat}
             className="text-term-muted hover:text-term-text flex items-center gap-1.5 text-sm shrink-0"
           >
             <IconClose className="w-5 h-5" /> 返回
           </button>
         </div>
 
+        {/* Filter chips: 全部 → source (内置/用户) → content tags. Source chips
+            are treated as tags too, just with a prefixed value + divider. */}
+        <div className="flex flex-wrap items-center gap-2 px-6 pt-4">
+          <FilterChip
+            label="全部"
+            active={activeTag === "全部"}
+            onClick={() => setActiveTag("全部")}
+          />
+          <span className="w-px h-4 bg-term-border mx-0.5" />
+          <FilterChip
+            label="内置"
+            count={builtinCount}
+            active={activeTag === "src:builtin"}
+            onClick={() => setActiveTag("src:builtin")}
+          />
+          <FilterChip
+            label="用户"
+            count={userCount}
+            active={activeTag === "src:user"}
+            onClick={() => setActiveTag("src:user")}
+          />
+          <span className="w-px h-4 bg-term-border mx-0.5" />
+          {tags.map((t) => (
+            <FilterChip
+              key={t}
+              label={t}
+              count={skills.filter((s) => (s.tag || "其他") === t).length}
+              active={activeTag === t}
+              onClick={() => setActiveTag(t)}
+            />
+          ))}
+        </div>
+
         {/* Cards (scroll inside the panel) */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {skills.map((s, i) => (
+            {shown.map((s, i) => (
               <div
                 key={s.name}
                 className={`boot-line group relative flex flex-col overflow-hidden rounded-xl border bg-term-panel2 pl-4 pr-3 py-3 transition-all ${
@@ -157,6 +242,9 @@ export default function SkillsPage() {
                       }`}
                     >
                       {s.source === "builtin" ? "内置" : "用户"}
+                    </span>
+                    <span className="inline-block mt-1.5 ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-term-panel text-term-muted border border-term-border">
+                      {s.tag || "其他"}
                     </span>
                   </div>
                   <Toggle on={s.enabled} onClick={() => onToggle(s)} />

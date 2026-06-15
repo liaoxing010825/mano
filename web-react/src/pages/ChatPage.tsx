@@ -21,6 +21,7 @@ import {
 // A rendered turn in the chat view.
 interface ChatTurn {
   user: string;
+  images?: string[]; // attached image srcs (data URLs locally, /api/file paths when reloaded)
   events: ToolEvent[];
   final: string;
   stats: TurnStats | null;
@@ -68,6 +69,9 @@ export default function ChatPage() {
     setTurns(
       rec.turns.map((t) => ({
         user: t.user,
+        images: ((t as { images?: string[] }).images || []).map(
+          (p) => "/api/file?path=" + encodeURIComponent(p) + "&raw=1",
+        ),
         events: t.events || [],
         final: t.final,
         stats: t.stats,
@@ -91,12 +95,12 @@ export default function ChatPage() {
     refreshSessions();
   }
 
-  async function send(text: string) {
+  async function send(text: string, images: string[] = []) {
     setBusy(true);
     // optimistic: append the user's turn with an empty streaming assistant slot
     setTurns((prev) => [
       ...prev,
-      { user: text, events: [], final: "", stats: null, streaming: true },
+      { user: text, images, events: [], final: "", stats: null, streaming: true },
     ]);
     const ac = new AbortController();
     abortRef.current = ac;
@@ -141,6 +145,7 @@ export default function ChatPage() {
           }
         },
         ac.signal,
+        images,
       );
     } catch (e) {
       setTurns((prev) => {
@@ -178,10 +183,24 @@ export default function ChatPage() {
             {turns.map((t, i) => (
               <div key={i} className="mb-7">
                 {/* user */}
-                <div className="mb-3 flex justify-end">
-                  <div className="bg-term-accent/15 border border-term-accent/25 rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] whitespace-pre-wrap">
-                    {t.user}
-                  </div>
+                <div className="mb-3 flex flex-col items-end gap-2">
+                  {t.images && t.images.length > 0 && (
+                    <div className="flex flex-wrap gap-2 justify-end max-w-[85%]">
+                      {t.images.map((src, k) => (
+                        <img
+                          key={k}
+                          src={src}
+                          alt=""
+                          className="max-h-48 rounded-xl border border-term-border"
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {t.user && (
+                    <div className="bg-term-accent/15 border border-term-accent/25 rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] whitespace-pre-wrap">
+                      {t.user}
+                    </div>
+                  )}
                 </div>
                 {/* assistant */}
                 <div>
@@ -226,9 +245,11 @@ export default function ChatPage() {
           <Composer busy={busy} onSend={send} onStop={stop} />
         </div>
 
-        {/* Floating Skill marketplace button — navigates to the Skills page. */}
+        {/* Floating Skill marketplace button — navigates to the Skills page,
+            carrying the current session id so closing it returns here (not a
+            fresh chat). */}
         <button
-          onClick={() => navigate("/skills")}
+          onClick={() => navigate(sessionId ? `/skills?sid=${sessionId}` : "/skills")}
           className="group absolute right-5 bottom-28 z-10 flex items-center gap-2 rounded-full bg-term-panel2 border border-term-border text-term-muted hover:text-term-accent hover:border-term-accent/50 shadow-lg shadow-black/30 transition-all px-3 h-11"
         >
           <IconGrid className="w-[18px] h-[18px] shrink-0" />
