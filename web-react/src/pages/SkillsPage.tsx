@@ -8,6 +8,7 @@ import {
   type SkillSummary,
 } from "../api";
 import { IconClose, IconTrash, IconUpload } from "../icons";
+import ConfirmDialog, { useConfirm } from "../components/ConfirmDialog";
 
 function fileToB64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -80,6 +81,7 @@ export default function SkillsPage() {
   const backToChat = () => navigate(sid ? `/?sid=${sid}` : "/");
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [activeTag, setActiveTag] = useState<string>("全部");
+  const { confirm, dialog } = useConfirm();
 
   async function refresh() {
     setSkills(await listSkills());
@@ -121,7 +123,12 @@ export default function SkillsPage() {
   }
 
   async function onDelete(name: string) {
-    if (!confirm(`删除 skill「${name}」？`)) return;
+    const ok = await confirm({
+      title: "删除 Skill",
+      message: `「${name}」将从本地移除，确定删除？`,
+      confirmLabel: "删除",
+    });
+    if (!ok) return;
     const res = await deleteSkill(name);
     if (!res.ok) alert("删除失败: " + (res.message || "unknown"));
     refresh();
@@ -277,6 +284,7 @@ export default function SkillsPage() {
           </label>
         </div>
       </div>
+      <ConfirmDialog {...dialog} />
     </div>
   );
 }

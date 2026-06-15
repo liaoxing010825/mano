@@ -85,6 +85,56 @@ def main():
     pg.add_argument("--target", required=True)
     pg.add_argument("--out", default=DEFAULT_OUT)
     pg.add_argument("--wait", type=float, default=2.0, help="seconds to let it render")
+def _is_url(target):
+    return target.startswith(("http://", "https://"))
+
+
+def cleanup(target):
+    """Return the screen to how it was after a capture. A URL target -> close the
+    browser TAB (NEVER hide the browser; the agent UI runs inside it). A file/app
+    target -> hide that app. If we can't safely tell what to do, leave it open."""
+    if _is_url(target):
+        if IS_MAC:
+            # Chrome/Safari AppleScript dictionaries need no Accessibility perm.
+            for app, verb in (("Google Chrome", "close active tab of front window"),
+                              ("Safari", "close current tab of front window")):
+                subprocess.run(["osascript", "-e", f'tell application "{app}" to {verb}'],
+                               capture_output=True)
+        elif IS_WIN:
+            # Ctrl+W closes the foreground tab; only safe if the browser is in
+            # front (it is, right after we opened the page). Send via SendKeys.
+            ps = ('Add-Type -AssemblyName System.Windows.Forms;'
+                  '[System.Windows.Forms.SendKeys]::SendWait("^w")')
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True)
+        else:
+            subprocess.run(["xdotool", "key", "ctrl+w"], capture_output=True)
+        print("(closed captured tab)")
+        return
+    # file/app target -> hide the frontmost non-browser app
+    if IS_MAC:
+        subprocess.run(["osascript", "-e",
+                        'tell application "System Events" to set visible of '
+                        '(first process whose frontmost is true) to false'],
+                       capture_output=True)
+    elif IS_WIN:
+        # Minimize the foreground window (the viewer we opened). Coarse but safe.
+        ps = ('$s=New-Object -ComObject WScript.Shell; $s.SendKeys("% n")')  # Alt+Space, n = minimize
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       capture_output=True)
+    print("(hid app)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Open a target and/or screenshot the screen.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    po = sub.add_parser("open"); po.add_argument("--target", required=True)
+    ps = sub.add_parser("shot"); ps.add_argument("--out", default=DEFAULT_OUT)
+    pg = sub.add_parser("grab")
+    pg.add_argument("--target", required=True)
+    pg.add_argument("--out", default=DEFAULT_OUT)
+    pg.add_argument("--wait", type=float, default=2.0, help="seconds to let it render")
+    pc = sub.add_parser("cleanup"); pc.add_argument("--target", required=True)
     args = ap.parse_args()
 
     if args.cmd == "open":
@@ -98,6 +148,8 @@ def main():
         time.sleep(args.wait)
         ok = screenshot(args.out)
         print(args.out if ok else "(screenshot failed)")
+    elif args.cmd == "cleanup":
+        cleanup(args.target)
 
 
 if __name__ == "__main__":

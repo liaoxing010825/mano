@@ -4,6 +4,7 @@
 - **Author**: hanning (mac)
 - **Status**: draft（调研，未实现）
 - **Related**:
+  - 姊妹篇（改编现有云端 skill）：[2026-06-15-skill-adaptor-research.md](2026-06-15-skill-adaptor-research.md)
   - 现有 skill 系统：`skills/registry.py`、`tools/skill_tool.py`、`server.py` 的 `_handle_skill_upload`
   - skill 重构：commit `6b78972`（注入式，对齐 Claude Code）
   - 端侧部署：`research/run-on-stick.md`

@@ -14,7 +14,9 @@ describe its content — same capability.
 
 ## The flow
 
-One command opens the target, waits for it to render, and screenshots it:
+Keep it to as few steps as possible — ideally **two tool calls**: one `shell` to
+produce the screenshot, then one `view_image` to look. The script opens the target
+once (default app), waits, and captures in a single call:
 
 ```bash
 uv run --script ${SKILL_DIR}/scripts/capture.py grab --target "report.pdf" --wait 2
@@ -26,19 +28,36 @@ It prints the screenshot's path (under `data/uploads/`). Then look at it:
 view_image(path="uploads/shot.png")
 ```
 
-`--target` can be a file, a URL, or an app. Use `--wait 3` (or more) for slow
-pages/apps. The script handles opening and capturing for the current OS itself.
+`--target` is a file, a URL, or an app. Use `--wait 3` (or more) for slow
+pages/apps. The script picks the OS's open + screenshot commands itself, so you
+don't write platform commands. If a shot looks blank/half-loaded, just re-run with
+a longer `--wait` — don't re-open.
 
 Sub-steps if you need them separately: `open --target X` (just open),
 `shot --out uploads/x.png` (just capture).
 
+## Clean up after looking
+
+Once you've seen what you needed, return the screen to how it was:
+
+```bash
+uv run --script ${SKILL_DIR}/scripts/capture.py cleanup --target "report.pdf"
+```
+
+`cleanup` closes a web page's **tab** (for a URL target) or hides the app (for a
+file/app target). **Critical**: it never hides/closes the browser the agent UI
+runs in — for a web page it closes only the captured tab. If it can't safely
+identify what to clean up, it leaves things open (better than hiding your own UI).
+
 ## Recipes
 
-**Read a PDF page**: `grab --target "doc.pdf"` → `view_image`. For a later page,
-scroll/Page-Down in the viewer first, then `shot` again. For pure text the `pdf`
-skill is better; use screenshots when layout/figures matter or the PDF is scanned.
+**Read a PDF page**: `grab --target "doc.pdf"` → `view_image` → `cleanup --target
+"doc.pdf"`. For a later page, scroll/Page-Down in the viewer first, then `shot`
+again. For pure text the `pdf` skill is better; use screenshots when layout/figures
+matter or the PDF is scanned.
 
-**Read a web page**: `grab --target "https://example.com" --wait 3` → `view_image`.
+**Read a web page**: `grab --target "https://example.com" --wait 3` → `view_image`
+→ `cleanup --target "https://example.com"` (closes that tab only).
 
 ## Keep in mind
 
