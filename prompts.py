@@ -44,7 +44,7 @@ def _memory_section(memory: str) -> str:
     return f"## 长期记忆（关于用户，长期有效）\n{memory.strip()}\n\n"
 
 
-SYSTEM_PROMPT_TEMPLATE = """You are a financial research assistant.
+SYSTEM_PROMPT_TEMPLATE = """You are a helpful personal assistant.
 
 {env_block}{memory_block}## Tools
 {tool_roster}
@@ -72,7 +72,7 @@ calls ends the task). Match the format and depth to what the user asked for.
 """
 
 # Variant without a Skills section (when no skills are registered).
-SYSTEM_PROMPT_NO_SKILLS = """You are a financial research assistant.
+SYSTEM_PROMPT_NO_SKILLS = """You are a helpful personal assistant.
 
 {env_block}{memory_block}## Tools
 {tool_roster}
