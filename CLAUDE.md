@@ -1,36 +1,43 @@
 # CLAUDE.md — mano-alto
 
-> 端侧金融研究 Agent（Phase 1 云端验证）。本文件给未来的 coding agent / 维护者快速建立上下文。
+> **端侧**金融研究 Agent（产品形态 = 后摩算力棒上的单机 Agent，数据不出设备）。
+> 本文件给未来的 coding agent / 维护者快速建立上下文。
 > **请随代码变更随时更新本文件，保持准确。**
 
 ## 这是什么
 
-一个**文件驱动**的轻量金融研究 Agent：用户用自然语言下指令（如"准备茅台五粮液洋河的晨会要点"），
-agent 自主编排工具完成——下载数据到本地文件、用 shell 按需读取分析、调量化模型出信号、综合成晨会报告。
+一个**文件驱动**的轻量金融研究 Agent，**产品形态是端侧单机**：跑在后摩算力棒上（本地
+qwen3.6-35b-a3b）+ 本地真实数据（real WindPy）+ 本地量化（real Kronos）+ 本地语音（Mano-ASR）。
+用户用自然语言下指令（如"准备茅台五粮液洋河的晨会要点"），agent 自主编排工具完成——取数落盘、
+用 shell 按需读取分析、调量化模型出信号、综合成报告。**数据全程不出设备**，这是端侧定位的核心价值，
+所以多用户协同 / 云端同步 / 数据外发等不在产品范围内。
 
 核心设计决策：
 - **文件驱动，不是上下文驱动**：数据落盘到 `data/`，模型用 shell 按需读取片段，不把大数据塞进上下文。
 - **Agent 自主编排**：不预设工作流，模型根据任务和工具自己决定调用顺序。system prompt 刻意不写"先下载再读取"这类死板约束。
 - **延展性优先**：加一个 tool = 写一个 `@register_tool` 文件 + 在 `tools/__init__.py` 加一行 import，agent loop 零改动。tool / skill / mcp 未来都套这个壳。
 
-这是整套金融场景的**第一个 demo case**，后续会扩更多 tool 和场景。
-
 ## 背景与约束
 
-- **当前阶段**：Phase 1 云端验证。验证重点是 **35B 级模型的 tool calling 能力 + 长上下文能力**。
-- **Phase 2**：迁移端侧（后摩算力棒，OpenAI 兼容 daemon @ localhost:8000）。迁移只需改 `BASE_URL` + 加 tool-call adapter（config 已留 `TOOL_CALL_MODE` 开关）。
+- **产品形态 = 端侧单机**（后摩 M50 算力棒，OpenAI 兼容 daemon @ localhost:8000）。**端侧全链路已跑通**：
+  Mano-ASR 语音 + real WindPy 取数 + real Kronos 量化，效果良好（见 `research/run-on-stick.md`）。
+- **cloud + mock 只是开发脚手架**，不是产品形态：云端网关(`qwen3.6-flash`)用于快速迭代 agent loop，
+  mock 数据用于无 Wind 终端/无 torch 时跑通编排。两者都靠开关切到端侧 real（见下）。
+- 验证重点：**35B 级端侧模型的 tool calling + 长上下文能力**在真实数据上的表现。
 - 规格书原文：`/Users/mlamp/Downloads/agent-implementation-spec (2).md`（v3.0，含 2.6 demo 流程图）。
 
 ## 运行环境
 
 - **Agent 主进程**：系统 `python3`（当前 3.14），依赖仅 `openai`。**无 torch**。
-- **模型网关**：`https://llm-gateway.mlamp.cn/v1`（OpenAI 兼容），key 读 `ANTHROPIC_API_KEY`。
-  - 默认模型 `qwen3.6-flash`（已验证支持原生 `tools`/`tool_choice`）。
-  - 网关返回准确 `usage.prompt_tokens` —— agent 用它做权威 token 计数（不靠本地估算）。
+- **模型后端（两档，开关切换）**：
+  - 端侧（产品）：本地 daemon `http://127.0.0.1:8000/v1`，模型 `qwen3.6-35b-a3b`（`--backend stick`）。
+  - 云端（开发脚手架）：网关 `https://llm-gateway.mlamp.cn/v1`，模型 `qwen3.6-flash`，key 读 `ANTHROPIC_API_KEY`。
+  - 两档都走 OpenAI 兼容 + 原生 tool calling；网关返回准确 `usage.prompt_tokens` 做权威 token 计数。
 - **Kronos 量化模型**：跑在独立 venv `/Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python`
   （Python 3.13 + torch 2.11 + MPS）。Agent 通过 subprocess 调它，**torch 与主进程隔离**。
 - 网络需代理时：`export https_proxy=http://127.0.0.1:8118; export http_proxy=http://127.0.0.1:8118`
   （注意：调 Kronos 时 kronos skill 会主动 **unset 代理** 并设 `HF_HUB_OFFLINE=1`，因权重已在本地）。
+
 
 ## 文件结构
 

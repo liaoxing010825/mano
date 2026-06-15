@@ -1,11 +1,14 @@
 # mano-alto
 
-一个**文件驱动**的轻量金融研究 Agent。用户用自然语言提问（如"准备茅台、五粮液、洋河的晨会要点"），
-Agent 自主编排工具——把数据下载到本地文件、按需读取分析、调用量化模型、综合成报告。
+一个**文件驱动**的轻量金融研究 Agent，**产品形态是端侧单机**——跑在后摩算力棒上，
+本地模型 + 本地数据，**数据不出设备**。用户用自然语言提问（如"准备茅台、五粮液、洋河的晨会要点"），
+Agent 自主编排工具——取数到本地文件、按需读取分析、调用量化模型、综合成报告。
 支持多轮对话与语音输入，拿到数据后可以继续追问。
 
-> **当前阶段**：Phase 1 云端验证。用网关上的 `qwen3.6-flash`（与端侧同架构）跑通 agent loop，
-> 验证 35B 级模型的工具调用 + 长上下文能力。Phase 2 迁移到端侧只需改后端端点。
+> **端侧全链路已跑通**：本地 `qwen3.6-35b-a3b`（后摩 M50）+ 真实行情数据（real WindPy）
+> + 本地量化（real Kronos）+ 本地语音（Mano-ASR），效果良好（见 `research/run-on-stick.md`）。
+> 仓库里的 **cloud 网关 + mock 数据只是开发脚手架**（无 Wind 终端 / 无 torch 时快速跑通编排），
+> 用 `--backend stick` / `WIND_MODE=real` / `QUANT_MODE=kronos` 切到端侧 real。
 
 ---
 
@@ -81,21 +84,22 @@ ASR_AUTOSTART=0 python3 server.py    # 关闭自动 spawn,回到手动模式
 > 详见 `research/2026-06-09-asr-hotword-and-cross-model.md`。
 
 
-### 云端 / 端侧切换
+### 端侧 / 云端切换
 
-用 `--backend` 选择模型后端，**默认云端**：
+产品形态走**端侧**（`--backend stick`）；云端是开发脚手架，便于无算力棒时迭代：
 
 ```bash
-python3 agent.py "茅台最新行情"               # 默认 cloud（网关 qwen3.6-flash）
-python3 agent.py --backend stick "茅台最新行情" # 端侧（后摩 M50，本地 qwen3.6-35b-a3b）
-python3 server.py --backend stick             # 网页版走端侧
+python3 agent.py --backend stick "茅台最新行情"   # 端侧（后摩 M50，本地 qwen3.6-35b-a3b）= 产品形态
+python3 server.py --backend stick                # 网页版走端侧
+python3 agent.py "茅台最新行情"                    # cloud（网关 qwen3.6-flash）= 开发脚手架
 ```
 
-- `cloud`：云端网关 `qwen3.6-flash`（Phase 1，默认）
-- `stick`：端侧 daemon `http://127.0.0.1:8000`，本地 `qwen3.6-35b-a3b`（Phase 2）
+- `stick`：端侧 daemon `http://127.0.0.1:8000`，本地 `qwen3.6-35b-a3b` —— **产品形态**
+- `cloud`：云端网关 `qwen3.6-flash` —— 仅开发用（当前 CLI 默认值，便于快速迭代）
 
 两个后端都走 OpenAI 兼容接口 + 原生 tool calling，只换端点和模型名。
 （也可用环境变量 `AGENT_BACKEND=stick`，或 `AGENT_BASE_URL`/`AGENT_MODEL` 精细覆盖。）
+端侧完整部署见 `research/run-on-stick.md`。
 
 ---
 
@@ -231,12 +235,13 @@ kronos 量化技能（与 wind 解耦，check/normalize/predict + 真实推理�
 
 ---
 
-## Phase 2 迁移
+## 端侧部署（产品形态）
 
-迁移到端侧（后摩算力棒，本地 OpenAI 兼容 daemon）：
+端侧全链路已跑通（见 `research/run-on-stick.md` 的实测）。从开发脚手架切到端侧 real：
 
-1. `--backend stick`（或 `AGENT_BACKEND=stick`）切到端侧 daemon `http://localhost:8000`
-2. 若 daemon 不支持原生 tool calling，切换 `TOOL_CALL_MODE`（schema 注入提示 + 正则解析）
-3. wind 技能切 `WIND_MODE=real` 接真实 WindPy（`w.wsd/wss/wsi/wsq`）
+1. `--backend stick`（或 `AGENT_BACKEND=stick`）切到端侧 daemon `http://localhost:8000`，本地 `qwen3.6-35b-a3b`
+2. `WIND_MODE=real` 接真实 WindPy（`w.wsd/wss/wsi/wsq`）；`QUANT_MODE=kronos` 走本地真实量化
+3. 语音用 Mano-ASR daemon（按需拉起，见上文「语音输入」）
+4. daemon 不支持原生 tool calling 时切 `TOOL_CALL_MODE`（schema 注入提示 + 正则解析）；当前实测支持原生
 
-上层 agent loop 无需改动。
+上层 agent loop 无需改动 —— cloud/mock 与端侧 real 共用同一套代码，只换后端与数据源开关。

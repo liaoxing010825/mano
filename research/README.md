@@ -75,3 +75,5 @@ research/
 | 2026-06-10 | [shell-tool-investigation](2026-06-10-shell-tool-investigation.md) | hanning (mac) |
 | 2026-06-11 | [unified-setup-design](2026-06-11-unified-setup-design.md) | Claude (DESKTOP-7AEHFER) |
 | 2026-06-11 | [skill-marketplace-design](2026-06-11-skill-marketplace-design.md) | Claude (DESKTOP-7AEHFER) |
+| 2026-06-12 | [memory-design](2026-06-12-memory-design.md) | hanning (mac) |
+| 2026-06-12 | [okr-and-product-gap](2026-06-12-okr-and-product-gap.md) | hanning (mac) |
