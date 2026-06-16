@@ -66,4 +66,4 @@ uv run --script ${SKILL_DIR}/scripts/filesearch.py name --query "季度报告"
   `ls`, …).
 - The index covers indexed locations (the user profile by default). If something
   that should exist comes up empty, the script will say so; offer a slower name-only
-  fallback: `find /c/Users/<you> -iname "*keyword*" 2>/dev/null`.
+  fallback: `find ~ -iname "*keyword*" 2>/dev/null`.

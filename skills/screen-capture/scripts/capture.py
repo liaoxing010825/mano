@@ -76,15 +76,6 @@ def screenshot(out_path):
     return os.path.isfile(out_path)
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Open a target and/or screenshot the screen.")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    po = sub.add_parser("open"); po.add_argument("--target", required=True)
-    ps = sub.add_parser("shot"); ps.add_argument("--out", default=DEFAULT_OUT)
-    pg = sub.add_parser("grab")
-    pg.add_argument("--target", required=True)
-    pg.add_argument("--out", default=DEFAULT_OUT)
-    pg.add_argument("--wait", type=float, default=2.0, help="seconds to let it render")
 def _is_url(target):
     return target.startswith(("http://", "https://"))
 
