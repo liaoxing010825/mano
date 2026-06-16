@@ -300,3 +300,26 @@ demo / 当前使用基本可控。但作为端侧长期部署的卫生问题应�
 
 **结论**:关键(会损坏状态 / 路径遍历)已修并验证(并发 5 POST 全 False、遍历全 reject、seq 重启后单调)。
 其余是"多用户/公网"才放大的风险,与端侧单机定位不冲突,记此待办。
+
+## 17. 向后兼容妥协清单(正式发布前统一删除)
+
+**背景**
+开发期为不打断现有数据/会话,加了若干**向后兼容妥协**。它们是过渡用的,**正式发布前应统一清除**——
+发布是干净起点,不需要兼容开发期的旧产物。集中记此,确认 mac/win 都没问题后一次性删干净。
+
+**清单(随重构持续补充)**
+- **流式 shell — 阻塞版 `tool_shell` / `_run_in_process_group` 保留**:`dispatch()`(非流式)仍走它,
+  CLI/REPL 也走它。流式 refactor 后,shell 实际两条路径并存(阻塞 + 流式)。发布前可评估:是否让所有
+  路径(含 CLI)都走流式、删掉阻塞版,减少双实现维护面。**(来自后台执行 refactor)**
+- **workspace 迁移 — `DATA_DIR` 别名**:workspace 迁到 `~/.mano-alto/workspace` 后,代码保留 `DATA_DIR`
+  符号作别名(指向 WORKSPACE_DIR)、`MANO_ALTO_DATA` env 名沿用,只为少 churn。发布前可考虑正名为
+  `WORKSPACE_DIR` / `MANO_ALTO_WORKSPACE` 全量替换,去掉"data"遗留命名。**(来自 workspace 重构)**
+- **旧 session 图路径**:旧会话存的是相对 repo/data 的图路径,迁 workspace 后 `/api/file` 404。开发期接受
+  (旧会话图不显示)。发布前:旧开发会话本就该清掉,无需迁移逻辑。**(来自 workspace 重构)**
+- **ChatPage `openSession` 的 legacy 回退**:为 refactor 之前创建的、只有 `<id>.json` 无 events.jsonl 的旧
+  会话加了"回退渲染 turns[]"分支。发布起所有会话都有 events.jsonl,此回退可删。**(来自后台执行 refactor)**
+- **`getSession` / `/api/session?id=` 全量返回**:live==reload 统一走 events 轮询后,`/api/session` 仅剩
+  侧栏摘要 + legacy 回退用。发布后评估是否收窄或移除。
+
+**执行约定**:每加一个向后兼容妥协,在此追加一条(注明来自哪次改动)。发布前作为一个专门 cleanup PR
+统一处理,且必须 **mac + win 双平台验证通过**后才删。
