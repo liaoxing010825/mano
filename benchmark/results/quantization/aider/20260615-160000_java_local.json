@@ -1,0 +1,24 @@
+{
+  "benchmark": "quantization",
+  "suite": "aider-polyglot",
+  "edit_format": "diff",
+  "tries": 2,
+  "timestamp": "2026-06-15T16:00:00",
+  "backend": "local",
+  "language": "java",
+  "agent_model": "openai/qwen3.6-35b-a3b",
+  "agent_args": {
+    "api_base": "http://host.docker.internal:8001/v1",
+    "api_key": "sk-local"
+  },
+  "quantization": "w4a8",
+  "device": "houmo M50",
+  "threads": 1,
+  "total": 47,
+  "pass1_count": 10,
+  "pass2_count": 23,
+  "pass_rate_1": 0.2128,
+  "pass_rate_2": 0.4894,
+  "git_commit": "5dc9490-dirty",
+  "note": "raw .aider.results.json 不入库;Windows+Docker(aider-benchmark)+M50适配器:8001"
+}

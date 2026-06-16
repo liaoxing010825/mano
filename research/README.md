@@ -78,3 +78,4 @@ research/
 | 2026-06-12 | [memory-design](2026-06-12-memory-design.md) | hanning (mac) |
 | 2026-06-12 | [okr-and-product-gap](2026-06-12-okr-and-product-gap.md) | hanning (mac) |
 | 2026-06-15 | [skill-adaptor-research](2026-06-15-skill-adaptor-research.md) | hanning (mac) |
+| 2026-06-16 | [quantization-aider-polyglot](2026-06-16-quantization-aider-polyglot.md) | 廖星 (DESKTOP-EUALFEF + mac_lx) |
