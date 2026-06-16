@@ -568,11 +568,7 @@ _SHELL_DESCRIPTION = (
     "narrow the range with grep/head/tail/sed to get exactly what you need.\n"
     f"Commands time out after {SHELL_TIMEOUT}s by default. For a long-running "
     f"command (GUI automation, a real data fetch, heavy processing), pass a "
-    f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT}). For a job that may "
-    f"run much longer than that (e.g. labeling hundreds of files), pass "
-    f"`timeout=0` to disable the limit entirely — it then runs until it finishes "
-    f"or the user stops it (use this only when you genuinely expect a very long, "
-    f"progress-producing job, since there's no auto-kill safety net)."
+    f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT}, or 0 for no limit)."
 )
 _SHELL_PARAMETERS = {
     "type": "object",
