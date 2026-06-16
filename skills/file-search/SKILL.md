@@ -31,6 +31,10 @@ Flags (optional, combine to narrow):
 
 Output: one **real, openable full path** per line (newest first), or `(no matches)`.
 
+## Limitation
+The OS index skips hidden dirs (e.g. `~/.mano-alto/workspace`). For those, use
+`shell`: `find <dir> -iname "*term*"` (by name) or `grep -rl "term" <dir>` (by content).
+
 ## Recipes
 
 ```bash
