@@ -1,5 +1,5 @@
 import type { SessionSummary } from "../api";
-import { IconTrash, IconPlus } from "../icons";
+import { IconTrash, IconPlus, IconUser } from "../icons";
 
 export default function Sidebar({
   sessions,
@@ -7,12 +7,14 @@ export default function Sidebar({
   onOpen,
   onNew,
   onDelete,
+  onProfile,
 }: {
   sessions: SessionSummary[];
   activeId: string | null;
   onOpen: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string, title: string) => void;
+  onProfile: () => void;
 }) {
   return (
     <aside className="w-[260px] shrink-0 border-r border-term-border bg-term-panel flex flex-col">
@@ -65,6 +67,22 @@ export default function Sidebar({
             </button>
           </div>
         ))}
+      </div>
+
+      {/* Profile (long-term memory) — clickable footer */}
+      <div className="p-2 border-t border-term-border">
+        <button
+          onClick={onProfile}
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-term-muted hover:bg-term-panel2 hover:text-term-text transition"
+        >
+          <span className="shrink-0 w-7 h-7 rounded-full bg-term-accent/15 text-term-accent flex items-center justify-center">
+            <IconUser className="w-4 h-4" />
+          </span>
+          <div className="flex-1 min-w-0 text-left">
+            <div className="text-[13px]">我的画像</div>
+            <div className="text-[11px] text-term-faint">编辑长期记忆</div>
+          </div>
+        </button>
       </div>
     </aside>
   );

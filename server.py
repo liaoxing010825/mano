@@ -443,6 +443,9 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/onboarding":
             import memory
             self._send_json({"bootstrapped": memory.is_bootstrapped()})
+        elif parsed.path == "/api/profile":
+            import memory
+            self._send_json({"answers": memory.read_answers()})
         elif parsed.path.startswith("/api/"):
             self._send_headers(404, "text/plain; charset=utf-8")
             self.wfile.write(b"not found")

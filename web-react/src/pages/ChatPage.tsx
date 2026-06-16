@@ -181,6 +181,7 @@ export default function ChatPage() {
         onOpen={openSession}
         onNew={newChat}
         onDelete={onDeleteSession}
+        onProfile={() => navigate(sessionId ? `/profile?sid=${sessionId}` : "/profile")}
       />
 
       <div className="flex-1 flex flex-col min-w-0 relative scanlines">

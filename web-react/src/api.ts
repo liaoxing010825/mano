@@ -210,6 +210,13 @@ export async function getOnboarding(): Promise<{ bootstrapped: boolean }> {
   return r.json();
 }
 
+// Current long-term profile answers (parsed back from ~/.mano-alto/memory/user.md),
+// for the editable profile page. Empty object if none saved yet.
+export async function getProfile(): Promise<{ answers: OnboardingAnswers }> {
+  const r = await fetch("/api/profile");
+  return r.json();
+}
+
 export async function submitOnboarding(
   answers: OnboardingAnswers | null,
 ): Promise<{ ok: boolean; bootstrapped: boolean }> {

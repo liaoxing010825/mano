@@ -26,6 +26,15 @@ _BOOTSTRAP_FLAG = os.path.join(_MEM_DIR, ".bootstrapped")
 USER_MAX_CHARS = 1200
 USER_MAX_LINES = 30
 
+# Profile fields (markdown label, answer key) in display order. The single source
+# of truth shared by build_user_memory (write) and read_answers (read-back for the
+# profile editor). The web onboarding/profile UI uses the same keys.
+PROFILE_FIELDS = [
+    ("用户", "about_user"),       # who the user is (role, focus, expertise)
+    ("助手", "about_assistant"),  # how the user wants the assistant to behave
+    ("偏好", "preferences"),      # output/style preferences
+]
+
 
 def _ensure_dir() -> None:
     os.makedirs(_MEM_DIR, exist_ok=True)
@@ -77,15 +86,9 @@ def build_user_memory(answers: dict) -> str:
     back to listing any extras. Each becomes one short bullet so the whole block
     stays within budget. Empty values are skipped.
     """
-    # Known fields (label, key) in display order. Add fields here + in the UI.
-    fields = [
-        ("用户", "about_user"),     # who the user is (role, focus, expertise)
-        ("助手", "about_assistant"),  # how the user wants the assistant to behave
-        ("偏好", "preferences"),     # output/style preferences
-    ]
-    seen = {k for _, k in fields}
+    seen = {k for _, k in PROFILE_FIELDS}
     lines = ["# user", ""]
-    for label, key in fields:
+    for label, key in PROFILE_FIELDS:
         val = (answers.get(key) or "").strip()
         if val:
             lines.append(f"- {label}：{val}")
@@ -94,6 +97,31 @@ def build_user_memory(answers: dict) -> str:
         if k not in seen and v:
             lines.append(f"- {k}：{v}")
     return "\n".join(lines) + "\n"
+
+
+def read_answers() -> dict:
+    """Parse user.md back into the structured answers dict (for the profile editor).
+
+    user.md is rendered by build_user_memory as `- <label>：<value>` lines, so we
+    reverse that by mapping each known label back to its key. Robust to the two
+    colon variants (full-width ：/ ASCII :). Returns {} when no memory exists yet.
+    """
+    label_to_key = {label: key for label, key in PROFILE_FIELDS}
+    answers: dict = {}
+    for raw in read_user().splitlines():
+        line = raw.strip()
+        if not line.startswith("- "):
+            continue
+        body = line[2:]
+        # split on the first full-width or ASCII colon
+        for sep in ("：", ":"):
+            if sep in body:
+                label, val = body.split(sep, 1)
+                key = label_to_key.get(label.strip())
+                if key:
+                    answers[key] = val.strip()
+                break
+    return answers
 
 
 def write_user(markdown: str) -> None:
@@ -105,11 +133,16 @@ def write_user(markdown: str) -> None:
 
 
 def save_onboarding(answers: dict | None) -> None:
-    """Onboarding submit: write user.md from answers (or just mark done on skip)."""
-    if answers and any((str(v) or "").strip() for v in answers.values()):
-        write_user(build_user_memory(answers))
-    else:
+    """Onboarding/profile submit.
+
+    `answers=None` (onboarding "skip") just marks done without touching memory.
+    A provided dict is always written — so the profile editor can also CLEAR the
+    memory by submitting empty fields (build_user_memory of an empty dict yields a
+    minimal body, read_answers then returns {})."""
+    if answers is None:
         mark_bootstrapped()   # skipped — no memory, but don't ask again
+    else:
+        write_user(build_user_memory(answers))
 
 
 def memory_block() -> str:

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import ChatPage from "./pages/ChatPage";
 import SkillsPage from "./pages/SkillsPage";
+import ProfilePage from "./pages/ProfilePage";
 import OnboardingPage from "./pages/OnboardingPage";
 import { getOnboarding } from "./api";
 
@@ -42,6 +43,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<ChatPage />} />
       <Route path="/skills" element={<SkillsPage />} />
+      <Route path="/profile" element={<ProfilePage />} />
       {/* Onboarding still reachable post-bootstrap to re-edit, if linked. */}
       <Route path="/onboarding" element={<OnboardingRedirectOrEdit />} />
       <Route path="*" element={<Navigate to="/" replace />} />
