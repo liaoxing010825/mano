@@ -217,11 +217,23 @@ SHELL_SHIM_DIR = os.path.join(MANO_HOME, "shims")
 
 # ========== paths ==========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "data")
 
-# The shell tool's cwd is fixed to data/, so the agent uses paths relative to it,
-# e.g. wind/market/600519_SH_daily.csv, memory/history.md.
-SHELL_CWD = DATA_DIR
+# The agent's WORKSPACE: its shell cwd and the default home for files it produces.
+# Lives under ~/.mano-alto/ alongside sessions/ skills/ memory/ — OUT of the repo
+# so the model's scratch/output never touches the checkout (no data/data/ or stray
+# files polluting the source tree). Override with MANO_ALTO_WORKSPACE. On Windows
+# this resolves to C:\Users\<you>\.mano-alto\workspace via expanduser/join.
+# READS are NOT confined here — the agent reads any absolute path on the machine
+# (single-user on-device tool); the workspace is only the WRITE / relative-path home.
+WORKSPACE_DIR = os.environ.get(
+    "MANO_ALTO_WORKSPACE", os.path.join(MANO_HOME, "workspace")
+)
+# Back-compat alias: ~20 code refs and the MANO_ALTO_DATA env contract (read by the
+# wind/kronos/labeling skill scripts) still use the name "DATA_DIR" / "data". The
+# symbol stays to avoid churn; the model-facing text (prompts / tool descriptions /
+# SKILL.md) says "workspace", not "data". (See OPEN_QUESTIONS #17: rename pre-release.)
+DATA_DIR = WORKSPACE_DIR
+SHELL_CWD = WORKSPACE_DIR
 
 # ========== wind skill (data source) ==========
 # mock  = read pre-generated files under data/wind/ (zero deps; for orchestration

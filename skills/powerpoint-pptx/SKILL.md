@@ -43,5 +43,5 @@ cat outline.txt | uv run --script ${SKILL_DIR}/scripts/pptx_tool.py create --out
 - **Text only.** This generates a clean text-based deck (title + bullets) using the
   default template. Images, charts, custom themes, and precise layout are out of
   scope here — if the user needs a designed/branded deck, say so.
-- **Paths**: shell cwd is `data/`; use paths relative to it (e.g. `output/x.pptx`)
-  or absolute.
+- **Paths**: your shell cwd is your workspace — use a relative path for files you
+  create (e.g. `output/x.pptx`), or an absolute path to read the user's file anywhere.

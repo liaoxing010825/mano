@@ -31,12 +31,12 @@ column), run **normalize** first.
 
 ## Actions
 
-Run via `shell` (cwd is already `data/`). The action is the first argument:
+Run via `shell` (cwd is your workspace). The action is the first argument:
 
 | Action | Command | Does |
 |---|---|---|
 | `check` | `predict.py check --path <csv>` | Verify a CSV is valid Kronos input. Reports `OK ...` or the exact problems. |
-| `normalize` | `predict.py normalize --path <csv>` | Convert any OHLCV CSV → standard format; writes `data/processed/{stem}_kronos.csv` and returns its path. |
+| `normalize` | `predict.py normalize --path <csv>` | Convert any OHLCV CSV → standard format; writes `processed/{stem}_kronos.csv` under your workspace and returns its path. |
 | `predict` | `predict.py predict --code <code> --path <csv>` | Run the model on standard CSVs; returns a signal per code. |
 
 ## Typical flows
@@ -65,7 +65,8 @@ uv run python ${SKILL_DIR}/scripts/predict.py predict \
   --code 002304.SZ --path processed/002304_SZ_daily_kronos.csv
 ```
 
-Paths are relative to the `data/` workspace (the shell's cwd). `predict` returns
+Relative paths resolve under your workspace (the shell's cwd); use an absolute
+path to read a CSV the user has elsewhere. `predict` returns
 text like:
 ```
 600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, ...)

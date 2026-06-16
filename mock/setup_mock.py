@@ -1,14 +1,20 @@
-"""将 mock 数据写入 data/ 目录，构成文件驱动的工作区。
+"""将 mock 数据写入 agent 工作区，构成文件驱动的工作区。
 
 运行：python mock/setup_mock.py
 字段名按 WindPy w.wsd() 标准；数值为合理模拟值（非真实历史）。
+数据落到 ~/.mano-alto/workspace（agent 的真实工作区，非仓库内）。
 """
 import csv
 import json
 import os
+import sys
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+# Write into the agent's real workspace (~/.mano-alto/workspace), honoring
+# MANO_ALTO_WORKSPACE — import the single source of truth so the mock data lands
+# where the agent actually looks (not the repo tree).
+sys.path.insert(0, BASE_DIR)
+from config import DATA_DIR  # noqa: E402
 
 # CSV 字段（对齐 WindPy w.wsd 常见返回）
 MARKET_FIELDS = ["date", "open", "high", "low", "close", "volume", "amount", "pct_chg", "pe_ttm", "pb", "turn"]

@@ -26,7 +26,12 @@ _WINDOWS_ENV_BLOCK = """\
 <env>
 Platform: Windows. Shell: bash (Git for Windows). Use Unix shell syntax, never \
 Windows syntax: forward slashes in paths (wind/x.json, NEVER wind\\x.json), and \
-/dev/null (NEVER nul). The working directory is already data/.
+/dev/null (NEVER nul).
+Your shell starts in your WORKSPACE — an empty scratch/output directory that is \
+your home. Save files you create with RELATIVE paths (e.g. output/report.md); \
+they land in the workspace. To read or operate on the USER'S existing files, use \
+their ABSOLUTE path — you can read anywhere on this machine. Do NOT prefix the \
+user's paths with the workspace, and do NOT cd into the workspace (you're already there).
 </env>
 
 """
@@ -36,16 +41,26 @@ Windows syntax: forward slashes in paths (wind/x.json, NEVER wind\\x.json), and 
 # commands to use (e.g. `open`/`screencapture` on macOS).
 _MACOS_ENV_BLOCK = """\
 <env>
-Platform: macOS. Shell: bash. Use standard Unix shell syntax. The working \
-directory is already data/.
+Platform: macOS. Shell: bash. Use standard Unix shell syntax.
+Your shell starts in your WORKSPACE — an empty scratch/output directory that is \
+your home. Save files you create with RELATIVE paths (e.g. output/report.md); \
+they land in the workspace. To read or operate on the USER'S existing files, use \
+their ABSOLUTE path (e.g. /Users/me/Documents/x.pdf) — you can read anywhere on \
+this machine. Do NOT prefix the user's paths with the workspace, and do NOT cd \
+into the workspace (you're already there).
 </env>
 
 """
 
 _LINUX_ENV_BLOCK = """\
 <env>
-Platform: Linux. Shell: bash. Use standard Unix shell syntax. The working \
-directory is already data/.
+Platform: Linux. Shell: bash. Use standard Unix shell syntax.
+Your shell starts in your WORKSPACE — an empty scratch/output directory that is \
+your home. Save files you create with RELATIVE paths (e.g. output/report.md); \
+they land in the workspace. To read or operate on the USER'S existing files, use \
+their ABSOLUTE path (e.g. /home/me/docs/x.pdf) — you can read anywhere on this \
+machine. Do NOT prefix the user's paths with the workspace, and do NOT cd into \
+the workspace (you're already there).
 </env>
 
 """

@@ -1,9 +1,11 @@
-"""shell tool — general-purpose command line (blocklist + cwd jail + truncation).
+"""shell tool — general-purpose command line (blocklist + workspace cwd + truncation).
 
-The cwd is fixed to data/, so the model uses relative paths to reach wind/,
-memory/, output/, etc. Per-tool usage strategy (prefer grep/head over cat) lives
-in this tool's description, not in the system prompt — following Claude Code's
-split where each tool carries its own guidance.
+The cwd is the agent's WORKSPACE (~/.mano-alto/workspace, see config.WORKSPACE_DIR),
+its scratch/output home. Relative paths resolve there; the agent reads the user's
+files anywhere via absolute paths (reads are global on this single-user box). Tool
+usage strategy (prefer grep/head over cat) lives in this tool's description, not
+the system prompt — following Claude Code's split where each tool carries its own
+guidance.
 
 Commands run in their OWN process group (POSIX) / process group (Windows) so a
 timeout kills the WHOLE tree, not just the bash we spawned. Without this, bash's
@@ -103,6 +105,12 @@ def _shell_env() -> dict:
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        # Skill scripts (wind/kronos/labeling) locate the workspace via
+        # MANO_ALTO_DATA; without this they fall back to a repo-relative path and
+        # would write into the checkout instead of ~/.mano-alto/workspace. Set it
+        # explicitly so skills target the real workspace. (THE linchpin of the
+        # workspace move — see config.WORKSPACE_DIR.)
+        env["MANO_ALTO_DATA"] = DATA_DIR
         shim = _ensure_python_shims()
         if shim:
             env["PATH"] = shim + os.pathsep + env.get("PATH", "")
@@ -262,6 +270,9 @@ def _spawn(argv: list) -> subprocess.Popen:
     """Spawn argv in its OWN process group / Job Object so a later kill reaps the
     whole tree (not just the bash we launched). Shared by the blocking and
     streaming runners so the kill semantics have a single source of truth."""
+    # The workspace (cwd) lives under ~/.mano-alto and may not exist yet on a
+    # fresh box; create it so Popen(cwd=...) can't raise FileNotFoundError.
+    os.makedirs(DATA_DIR, exist_ok=True)
     popen_kwargs = dict(
         cwd=DATA_DIR, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace",
@@ -531,14 +542,16 @@ def _assemble_result(stdout: str, stderr: str) -> str:
 
 
 _SHELL_DESCRIPTION = (
-    "Execute a shell command. The working directory is ALREADY data/, so use "
-    "paths RELATIVE TO data/ — e.g. wind/market/600519_SH_daily.csv, NOT "
-    "data/wind/market/600519_SH_daily.csv. Do not prefix paths with `data/` "
-    "(that points at a non-existent data/data/) and do not `cd` elsewhere.\n"
+    "Execute a shell command. Your shell starts in your WORKSPACE — an empty "
+    "scratch/output directory that is your home. Write files you produce with "
+    "paths RELATIVE to it (e.g. output/report.md, processed/x.csv) and they land "
+    "in the workspace. To read or operate on the USER'S existing files, pass their "
+    "ABSOLUTE path (e.g. /Users/me/Documents/deck.pdf) — you can read anywhere on "
+    "this machine. Do NOT prefix the user's paths with the workspace, and do NOT "
+    "`cd` into the workspace (you are already there).\n"
     "For reading files efficiently, prefer targeted commands over dumping whole "
     "files: use `ls` to inspect directories, `wc -l` to gauge size, `grep` to "
-    "find keywords (ratings, target prices, metrics), and `head`/`tail` to read "
-    "fragments. Avoid `cat` on large files.\n"
+    "find keywords, and `head`/`tail` to read fragments. Avoid `cat` on large files.\n"
     "You can also run `python3 -c` for computation, write files, etc. Output "
     "over 4000 characters is truncated (head + tail kept, middle dropped), so "
     "narrow the range with grep/head/tail/sed to get exactly what you need.\n"

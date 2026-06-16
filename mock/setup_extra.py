@@ -14,9 +14,12 @@ import csv
 import datetime
 import json
 import os
+import sys
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+# Workspace single source of truth (~/.mano-alto/workspace, honors MANO_ALTO_WORKSPACE).
+sys.path.insert(0, BASE_DIR)
+from config import DATA_DIR  # noqa: E402
 WIND_DIR = os.path.join(DATA_DIR, "wind")
 
 STOCKS = {

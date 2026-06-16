@@ -570,23 +570,23 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_file()
 
     def _handle_file_read(self, qs: dict):
-        """Read a data-workspace file for the references panel (jailed to data/).
+        """Read a local file for the references panel / image display.
 
-        References are file paths the agent already surfaced in tool results
-        (e.g. wind/market/600519_SH_daily.csv). This lets the UI show the actual
-        source fragment behind a citation. Paths are relative to data/ and any
-        attempt to escape it (.. / absolute / symlink) is rejected. Output is
-        capped so a huge file can't flood the response.
+        Global read: the agent already reads any path via shell / view_image, the
+        server binds localhost only, and this is a single-user on-device tool whose
+        data never leaves the device — so this endpoint is not a security boundary,
+        and jailing it to the workspace would just block legitimate display of the
+        user's own files. A relative path resolves under the workspace; an absolute
+        path is taken as-is. We realpath-normalize and require an existing file (a
+        directory or a non-existent path returns a clean 404). Output is capped so
+        a huge file can't flood the response.
         """
         rel = (qs.get("path") or [""])[0]
         if not rel:
             self._send_json({"error": "missing path"}, status=400)
             return
         data_root = os.path.realpath(config.DATA_DIR)
-        full = os.path.realpath(os.path.join(data_root, rel))
-        if full != data_root and not full.startswith(data_root + os.sep):
-            self._send_json({"error": "path outside data workspace"}, status=403)
-            return
+        full = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(data_root, rel))
         if not os.path.isfile(full):
             self._send_json({"error": "file not found"}, status=404)
             return

@@ -48,5 +48,5 @@ uv run --script ${SKILL_DIR}/scripts/word_docx.py replace --path report.docx --o
 - **`read` shows text, not everything.** Tracked changes, comments, and field
   values (TOC, page numbers, cross-references) aren't surfaced. If the user asks
   about revisions/comments specifically, say that's not supported here.
-- **Paths**: pass real file paths; the shell cwd is `data/`, so use paths relative
-  to it (e.g. `output/summary.docx`) or absolute paths.
+- **Paths**: your shell cwd is your workspace — use a relative path for files you
+  create (e.g. `output/summary.docx`), or an absolute path to read the user's doc anywhere.

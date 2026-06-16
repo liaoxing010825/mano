@@ -24,17 +24,19 @@ IMAGE_RESULT_KEY = "_view_image_path"
     description=(
         "Load a local image into your view so you can read its text (OCR) or "
         "describe/analyze its content — both are the same capability. Pass `path` "
-        "to an image file (png/jpg/webp/...) relative to the data/ workspace or "
-        "absolute. Use this after producing an image (e.g. a screenshot) or when "
-        "the user points you at an image file. The image becomes visible to you on "
-        "the next step; then answer the user's question about it."
+        "to an image file (png/jpg/webp/...): a path RELATIVE to your workspace "
+        "for images you produced (e.g. uploads/shot.png), or an ABSOLUTE path to "
+        "read any image elsewhere on the machine (e.g. ~/Pictures/x.png). Use this "
+        "after producing an image (e.g. a screenshot) or when the user points you "
+        "at an image file. The image becomes visible to you on the next step; then "
+        "answer the user's question about it."
     ),
     parameters={
         "type": "object",
         "properties": {
             "path": {
                 "type": "string",
-                "description": "Path to the image file (relative to data/ or absolute).",
+                "description": "Path to the image file (relative to your workspace, or absolute).",
             },
         },
         "required": ["path"],

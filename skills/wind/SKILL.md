@@ -8,12 +8,12 @@ description: Fetch Chinese-market financial data from the Wind terminal (quotes,
 
 Fetch financial data from a locally running Wind terminal. You run the bundled
 `fetch.py` script with the `shell` tool; it writes data to files under
-`data/wind/` and prints one `OK ...path` line per file. It never prints the data
-itself — read the files afterward with `shell` (head/tail/grep).
+`wind/` in your workspace and prints one `OK ...path` line per file. It never
+prints the data itself — read the files afterward with `shell` (head/tail/grep).
 
 ## How to call
 
-Run the script via `shell` (the shell cwd is already `data/`):
+Run the script via `shell` (the shell cwd is your workspace):
 
 ```bash
 uv run python ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
@@ -44,7 +44,7 @@ just plain flags.
 ## Code safety: name + code pair must be exact
 
 Every fetch needs `--stock 名:码` pairs. The pair is verified against
-`data/wind/securities.csv` (the master table, bootstrapped from Wind via
+`wind/securities.csv` in your workspace (the master table, bootstrapped from Wind via
 `bootstrap_securities.py` — covers all A-shares + mainstream indices). A fetch
 runs only when **both the canonical full name and the code match exactly**.
 Otherwise the call is rejected with the correct value echoed back — re-issue

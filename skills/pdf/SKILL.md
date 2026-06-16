@@ -42,5 +42,5 @@ uv run --script ${SKILL_DIR}/scripts/pdf_tool.py split --path doc.pdf --pages 2-
   imperfect; sanity-check before relying on the numbers.
 - **Filling PDF forms is not supported** in this skill — only text/table
   extraction and merge/split.
-- **Paths**: shell cwd is `data/`; use paths relative to it (e.g. `output/x.pdf`)
-  or absolute.
+- **Paths**: your shell cwd is your workspace — use a relative path for files you
+  create (e.g. `output/x.pdf`), or an absolute path to read the user's PDF anywhere.

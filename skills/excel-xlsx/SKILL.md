@@ -43,5 +43,5 @@ uv run --script ${SKILL_DIR}/scripts/excel_xlsx.py tocsv --path book.xlsx --out 
   cached value until opened in Excel.
 - **Leading-zero IDs / long numbers**: `create` keeps leading-zero digit strings
   as text so zips/IDs aren't mangled; plain numbers are written as numbers.
-- **Paths**: shell cwd is `data/`; use paths relative to it (e.g. `output/x.xlsx`)
-  or absolute.
+- **Paths**: your shell cwd is your workspace — use a relative path for files you
+  create (e.g. `output/x.xlsx`), or an absolute path to read the user's file anywhere.

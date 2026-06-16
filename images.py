@@ -25,12 +25,13 @@ IMAGE_TOKEN_COST = 1000
 
 
 def resolve_image(path: str) -> tuple[str | None, str | None]:
-    """Resolve a user/agent-supplied image path under the data workspace.
+    """Resolve a user/agent-supplied image path.
 
-    Returns (abs_path, error). A relative path resolves under DATA_DIR (the
-    agent's workspace); an absolute path is taken as-is — this is a local
-    single-user tool, so reading e.g. a screenshot under ~/Pictures is fine and
-    expected. Validates extension + size so a bad path yields a clean message.
+    Returns (abs_path, error). A relative path resolves under the workspace
+    (DATA_DIR); an absolute path is taken as-is — this is a single-user on-device
+    tool, so reading e.g. a screenshot under ~/Pictures is fine and expected
+    (reads are global). Validates extension + size so a bad path yields a clean
+    message.
     """
     if not path:
         return None, "no image path given"

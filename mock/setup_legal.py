@@ -20,24 +20,30 @@ This is a FIRST BATCH of 5 to validate the shape; scale up once the pipeline
 import json
 import os
 import subprocess
+import sys
 
 from docx import Document
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEGAL_DIR = os.path.join(BASE_DIR, "data", "legal")
+# Workspace single source of truth (~/.mano-alto/workspace, honors MANO_ALTO_WORKSPACE)
+# so the demo materials land where the agent actually looks, not the repo tree.
+sys.path.insert(0, BASE_DIR)
+from config import DATA_DIR  # noqa: E402
+LEGAL_DIR = os.path.join(DATA_DIR, "legal")
 CONTRACTS_DIR = os.path.join(LEGAL_DIR, "contracts")
 TRUTH_PATH = os.path.join(LEGAL_DIR, "labels_truth.json")
 
 # Demo packaging: the due-diligence materials arrive as an ENCRYPTED zip (the
 # realistic way sensitive files are sent), with the password recorded separately
 # in a project note the agent must find (via file-search) before it can open the
-# pile. All synthetic — no real people or real passwords.
-INBOX_DIR = os.path.join(BASE_DIR, "data", "inbox")            # where the zip lands
+# pile. All synthetic — no real people or real passwords. The note is demo
+# material the agent DISCOVERS by reading files — it is NOT the real memory store.
+INBOX_DIR = os.path.join(DATA_DIR, "inbox")            # where the zip lands
 ENC_ZIP = os.path.join(INBOX_DIR, "宏远并购_尽调材料.zip")
 ZIP_PASSWORD = "HY2026dd!"                                     # synthetic
 # The note is dropped under a personal-notes folder, NOT next to the zip, so the
 # agent has to actually search for it by project name (mirrors real life).
-NOTES_DIR = os.path.join(BASE_DIR, "data", "memory", "notes")
+NOTES_DIR = os.path.join(DATA_DIR, "memory", "notes")
 PASSWORD_NOTE = os.path.join(NOTES_DIR, "项目备忘_宏远并购.md")
 SENSITIVE_IMG = os.path.join(CONTRACTS_DIR, "C006_身份证扫描件.png")
 
@@ -276,7 +282,7 @@ def main():
     truth = {}
     for c in CONTRACTS:
         path = _write_docx(c)
-        rel = os.path.relpath(path, os.path.join(BASE_DIR, "data"))
+        rel = os.path.relpath(path, DATA_DIR)
         truth[os.path.basename(path)] = {
             "type": c["type"],
             "risk_level": _risk_level(c["risk_flags"]),
@@ -287,7 +293,7 @@ def main():
         print(f"  wrote {rel}")
 
     img = _write_sensitive_image()
-    print(f"  wrote {os.path.relpath(img, os.path.join(BASE_DIR, 'data'))} (sensitive image)")
+    print(f"  wrote {os.path.relpath(img, DATA_DIR)} (sensitive image)")
     truth[os.path.basename(img)] = {
         "type": "身份证扫描件", "risk_level": "中", "risk_flags": ["含敏感信息"],
         "amount": 0, "has_pii": True,
@@ -295,7 +301,7 @@ def main():
 
     with open(TRUTH_PATH, "w", encoding="utf-8") as f:
         json.dump(truth, f, ensure_ascii=False, indent=2)
-    print(f"  wrote ground truth -> {os.path.relpath(TRUTH_PATH, BASE_DIR)}")
+    print(f"  wrote ground truth -> {os.path.relpath(TRUTH_PATH, DATA_DIR)}")
 
     # Package: encrypt into inbox, drop the password note elsewhere, and remove
     # the loose contracts so the demo really starts from "a locked zip".
@@ -304,10 +310,10 @@ def main():
     import shutil
     shutil.rmtree(CONTRACTS_DIR)   # only the encrypted zip remains as the entry point
 
-    print(f"  packed -> {os.path.relpath(zip_path, BASE_DIR)} (encrypted, pw in note)")
-    print(f"  password note -> {os.path.relpath(note, BASE_DIR)}")
-    print(f"\nDemo ready: encrypted zip in data/inbox/, password in a project note "
-          f"under data/memory/notes/, ground truth kept at data/legal/labels_truth.json")
+    print(f"  packed -> {os.path.relpath(zip_path, DATA_DIR)} (encrypted, pw in note)")
+    print(f"  password note -> {os.path.relpath(note, DATA_DIR)}")
+    print(f"\nDemo ready (under {DATA_DIR}): encrypted zip in inbox/, password in a "
+          f"project note under memory/notes/, ground truth at legal/labels_truth.json")
 
 
 if __name__ == "__main__":

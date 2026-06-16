@@ -22,7 +22,7 @@ once (default app), waits, and captures in a single call:
 uv run --script ${SKILL_DIR}/scripts/capture.py grab --target "report.pdf" --wait 2
 ```
 
-It prints the screenshot's path (under `data/uploads/`). Then look at it:
+It prints the screenshot's path (`uploads/shot.png` under your workspace). Then look at it:
 
 ```
 view_image(path="uploads/shot.png")
@@ -63,4 +63,4 @@ matter or the PDF is scanned.
 
 - **Full screen only** for now — make sure the target window is in front and as
   large as possible before the shot.
-- Screenshots go to `data/uploads/`; reuse a name or timestamp them.
+- Screenshots go to `uploads/` under your workspace; reuse a name or timestamp them.

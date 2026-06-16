@@ -19,8 +19,9 @@ uv run --script ${SKILL_DIR}/scripts/label.py run \
     --in legal/contracts --out output/labels.jsonl --schema contract
 ```
 
-- `--in`   folder of documents, relative to `data/` (reads .docx / .pdf / .txt / .md)
-- `--out`  JSONL output, relative to `data/` (default `output/labels.jsonl`)
+- `--in`   folder of documents (relative to your workspace, or an absolute path to
+  the user's folder anywhere; reads .docx / .pdf / .txt / .md)
+- `--out`  JSONL output (relative to your workspace; default `output/labels.jsonl`)
 - `--schema`  which label set to apply (see `schemas` below; default `contract`)
 - `--limit N`  label only the first N (handy for a quick check before the full run)
 
