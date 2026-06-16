@@ -8,16 +8,20 @@ We deliberately do NOT prescribe a fixed workflow — the agent decides how to
 orchestrate its tools based on the task. This is a capability we want to test.
 """
 import os
+import sys
 
-# On Windows the shell tool runs commands through Git-for-Windows bash, where two
-# Windows habits silently misbehave (both confirmed on this box):
+# The model should ALWAYS know its platform, so it picks the right commands (e.g.
+# screen-capture / file-search give per-OS commands; without the platform note the
+# model would guess). The block is injected on every platform; only the CONTENT
+# differs. Windows additionally needs footgun warnings: the shell tool runs
+# commands through Git-for-Windows bash, where two Windows habits silently
+# misbehave (both confirmed on this box):
 #   - backslash paths: bash eats `\` as an escape, so `wind\x.json` becomes
 #     `windx.json` → wrong/missing file, NO error. (Highest-impact footgun.)
 #   - `nul` as a redirect target is a real filename in bash, not the null device.
-# We tell the model to use Unix syntax. Code-level rewrites in shell_tool.py back
-# this up for the unambiguous cases; the prompt covers what can't be auto-fixed
-# safely (backslashes can't be blindly rewritten — they're valid in regex/seds).
-# Injected only on Windows; mac/Linux need none of this.
+# Code-level rewrites in shell_tool.py back this up for the unambiguous cases; the
+# prompt covers what can't be auto-fixed safely (backslashes can't be blindly
+# rewritten — they're valid in regex/seds).
 _WINDOWS_ENV_BLOCK = """\
 <env>
 Platform: Windows. Shell: bash (Git for Windows). Use Unix shell syntax, never \
@@ -27,10 +31,34 @@ Windows syntax: forward slashes in paths (wind/x.json, NEVER wind\\x.json), and 
 
 """
 
+# macOS / Linux: bash is the native shell, so no footgun warnings are needed —
+# but we still state the platform explicitly so the model knows which per-OS skill
+# commands to use (e.g. `open`/`screencapture` on macOS).
+_MACOS_ENV_BLOCK = """\
+<env>
+Platform: macOS. Shell: bash. Use standard Unix shell syntax. The working \
+directory is already data/.
+</env>
+
+"""
+
+_LINUX_ENV_BLOCK = """\
+<env>
+Platform: Linux. Shell: bash. Use standard Unix shell syntax. The working \
+directory is already data/.
+</env>
+
+"""
+
 
 def _env_block() -> str:
-    """Platform note for the system prompt — non-empty only on Windows."""
-    return _WINDOWS_ENV_BLOCK if os.name == "nt" else ""
+    """Platform note for the system prompt — always present, content per-OS so the
+    model knows which platform's commands to use."""
+    if os.name == "nt":
+        return _WINDOWS_ENV_BLOCK
+    if sys.platform == "darwin":
+        return _MACOS_ENV_BLOCK
+    return _LINUX_ENV_BLOCK
 
 
 def _memory_section(memory: str) -> str:
