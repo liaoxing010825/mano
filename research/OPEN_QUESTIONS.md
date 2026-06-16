@@ -253,3 +253,50 @@ WebSocket 下发给 POS agent 的 tool；③ 白名单修复动作库 + 安全�
 
 **数据位置**：报修 xlsx 在企业微信缓存（`.../Caches/Files/2026-06/.../POS类报修_故障修复抽取.xlsx`）；
 日志 `~/Downloads/MingPos/log_2026-06-*.txt`（16 天，5084 行，单设备 007）。
+
+## 15. agent 自愈装依赖会污染系统 Python（端侧隐患）
+
+**背景**
+2026-06-16 实测：当 agent 用 `python3 script.py` 直跑一个缺依赖的脚本（绕过 `uv run`）时，它会
+**自己装依赖再重跑**，纠错闭环没问题——但路径有隐患。实测 trace（cloud qwen3.6-flash，5 轮）：
+`cat 看脚本 → python3 跑 → ModuleNotFoundError → pip3 install（报 externally-managed）→
+pip3 install --break-system-packages → 重跑成功`。即模型为了跑通,用
+`--break-system-packages` **往系统 Python 全局装包**，强行绕过了 PEP668 的保护。
+
+**两条不同路径(关键区分)**
+- ✅ **走 skill 标准方式 `uv run --script`**：依赖由 uv 自动装（PEP723 内联声明），**隔离、不污染系统、
+  模型无感**。实测 pdf skill 缺 pdfplumber/pypdf 也直接出结果，无需自愈。这是干净路径。
+- ⚠️ **模型绕过 uv 用 `python3` 直跑**：才触发"自己 pip install"。能成，但用 `--break-system-packages`
+  **污染全局**。端侧长期反复跑不同脚本，系统 Python 会越来越脏；这恰是我们让 skill 走 uv 要避免的事。
+
+**为什么现在不急**
+正常走 skill（SKILL.md 都写 `uv run --script`）不会触发这条；只有模型"自由发挥"绕过 uv 时才发生。
+demo / 当前使用基本可控。但作为端侧长期部署的卫生问题应归档。与 #9（shell/skill robustness）同类。
+
+**方案（待定，先不修）**
+- system prompt / shell tool 引导：装临时依赖优先 `uv run --script` 或 `uv pip`，**禁用
+  `--break-system-packages`**（甚至在 shell tool 黑名单里拦截该 flag）。
+- 更彻底：端侧约定一个隔离 venv，shell tool 暴露的 python 指向它，模型再 pip 装也不脏系统 Python。
+- 验收：跑一批"缺依赖脚本"，确认自愈走隔离路径、系统 Python 始终干净。
+
+## 16. 后台执行 refactor 的遗留风险（已修关键项，低优先项待办）
+
+**背景**
+把 turn 改成后台线程 + append-only 事件日志轮询(见 plan `dapper-toasting-waffle.md`)后做了一轮对抗式审计。
+**已修的真 bug**：① TOCTOU——并发 POST 同一 session 会启两个线程改坏同一个 `Conversation.messages`
+(现用 `_START_LOCK` 让"查 running + 置位 + 启线程"原子);② 路径遍历——`session=../../..` 直接进
+`events_path`/`session_path`(现加 `store.is_valid_session_id` 正则校验,eventlog/store 双层防;注:`/api/session?id=`
+此漏洞是 pre-existing,一并修了);③ rehydrate 的 session dict 缺 `running/cancel/thread` 键;④ seq 重启后从 1
+重来(现 `_next_seq` 首次 append 从磁盘恢复 last seq)。
+
+**低优先遗留项(单用户端侧威胁面小,记录待办)**
+- **无线程上限**:每 turn 1 线程 + 每 shell 2 reader 线程,无 pool/cap。端侧单用户不是问题;若将来多用户/暴露公网,
+  需 ThreadPoolExecutor 或排队,否则 spam `/api/chat` 可耗线程。
+- **stop 的微小竞态**:turn 刚启动那一瞬(handler 已置 running 但线程还没进 send)stop 生效正常;但若 stop 在
+  `running=True` 之前到达则被判 not-running。窗口极小、可重试,未修。
+- **server 进程死亡**:后台线程随进程死(plan 已诚实记录);真·跨重启续跑需 detached 子进程,范围外。
+- **前端多 poll 循环**:`startPolling` 有 `pollingRef` guard + `pollSidRef` 校验挡住错误渲染;快速切会话时可能有
+  多余请求但不渲染错,未做 AbortController 取消在途 poll。
+
+**结论**:关键(会损坏状态 / 路径遍历)已修并验证(并发 5 POST 全 False、遍历全 reject、seq 重启后单调)。
+其余是"多用户/公网"才放大的风险,与端侧单机定位不冲突,记此待办。
