@@ -225,6 +225,50 @@ class Conversation:
             self.messages = [{"role": "system", "content": system_prompt}]
         self.peak_tokens = peak_tokens if peak_tokens else estimate_tokens(self.messages)
         self.last_timings: dict | None = None   # last backend speed reading
+        # Skills present in this conversation's system prompt. Derived from what is
+        # ACTUALLY in messages[0] (not the live enabled flags) so it's correct for
+        # both fresh and rehydrated sessions. _sync_skills() grows it additively
+        # when the user enables more mid-session (disables are NOT removed — a skill
+        # already injected stays usable for this conversation).
+        self._injected_skills: set = self._skills_in_prompt()
+
+    def _skills_in_prompt(self) -> set:
+        """Which registered skills are named in the current system prompt.
+
+        The roster renders one line per skill starting `- <name>:`, so a skill is
+        "injected" iff that line is present. Reading it back from messages[0] is
+        the single source of truth — robust across resume, where the live enabled
+        flags may differ from what was baked into the saved prompt.
+        """
+        import skills
+        content = self.messages[0].get("content", "") if self.messages else ""
+        return {n for n in skills.get_skill_names() if f"- {n}:" in content}
+
+    def _sync_skills(self):
+        """Additively inject skills enabled since this conversation started.
+
+        If the user turned on new skills in the marketplace mid-session, fold them
+        into the system prompt so the model can see/use them now. Purely additive:
+        we render the UNION of already-injected and currently-enabled skills, so a
+        skill disabled mid-session remains visible to this conversation (avoids
+        any tool_call/tool_result mismatch and keeps the change cheap). Rebuilding
+        messages[0] invalidates the prefill cache for one turn — acceptable, since
+        toggling skills is a rare, deliberate action.
+        """
+        import skills
+        newly = skills.enabled_skill_names() - self._injected_skills
+        if not newly:
+            return
+        self._injected_skills |= newly
+        import memory
+        self.messages[0] = {
+            "role": "system",
+            "content": build_system_prompt(
+                get_roster(),
+                get_skill_roster(self._injected_skills),
+                memory.memory_block(),
+            ),
+        }
 
     def send(self, user_input: str, images: list | None = None):
         """Run one user turn. Generator yielding event dicts:
@@ -241,6 +285,10 @@ class Conversation:
         The final assistant answer is appended to history before "final" is
         yielded, making follow-up turns coherent.
         """
+        # Pick up any skills enabled in the marketplace since this turn's history
+        # was last built (additive only — see _sync_skills).
+        self._sync_skills()
+
         if images:
             from images import image_block, resolve_image
             blocks = [{"type": "text", "text": user_input}] if user_input else []

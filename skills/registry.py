@@ -248,6 +248,13 @@ def get_skill_names() -> list[str]:
     return list(_REGISTRY.keys())
 
 
+def enabled_skill_names() -> set:
+    """Names of currently-enabled skills (the live marketplace state). Used for
+    additive mid-session injection — comparing against what's already in a
+    conversation's system prompt tells us which skills newly turned on."""
+    return {n for n, m in _REGISTRY.items() if m.get("enabled", True)}
+
+
 def list_skills() -> list[dict]:
     """Summaries for the UI: name, description, source, tag, enabled."""
     return [
@@ -261,17 +268,27 @@ def has_skill(name: str) -> bool:
     return name in _REGISTRY
 
 
-def get_roster() -> str:
+def get_roster(names: set | None = None) -> str:
     """One-line-per-skill roster for the system prompt.
 
     Each line is `- name: description [(use when: ...)] [(args: hint)]`. The
     argument-hint is included so the model knows — BEFORE invoking — whether a
-    skill takes args and in what shape (mirrors Claude Code). Only ENABLED skills
-    are listed (the marketplace gate); empty string when none are enabled.
+    skill takes args and in what shape (mirrors Claude Code).
+
+    `names=None` (default): list only ENABLED skills (the marketplace gate, used
+    when seeding a fresh conversation). Pass an explicit `names` set to render
+    exactly those skills regardless of their enabled flag — used for additive
+    mid-session injection, where the roster is the UNION of already-injected and
+    newly-enabled skills (a skill disabled mid-session stays visible to the
+    conversation it was already injected into; we only ever add, never remove).
+    Returns "" when nothing matches.
     """
     lines = []
     for name, meta in _REGISTRY.items():
-        if not meta.get("enabled", True):
+        if names is None:
+            if not meta.get("enabled", True):
+                continue
+        elif name not in names:
             continue
         desc = meta["description"]
         if meta["when_to_use"]:
