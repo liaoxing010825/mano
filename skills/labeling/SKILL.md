@@ -61,6 +61,10 @@ finding. The labeling pass is the FUNNEL: label all → filter → deep-read the
 
 - It uses the **local model** (whatever backend is active) — no data leaves the
   device; a folder of thousands of files costs only local compute, not cloud tokens.
+- **A big batch runs much longer than the shell's default timeout.** Hundreds of
+  files take far more than the usual cap, so run the label command with the shell
+  tool's `timeout=0` (no limit) — it then runs to completion; the user sees live
+  progress and can hit Stop. (Don't use timeout=0 for anything else.)
 - One document at a time (the on-device model serves requests serially anyway);
   let a big run proceed unattended — it checkpoints after every file.
 - If some files fail to parse, they're reported and skipped (not retried); re-run

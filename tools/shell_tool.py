@@ -311,7 +311,8 @@ def _run_in_process_group(argv: list, timeout: int):
     """
     proc = _spawn(argv)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        # timeout=0 → no limit (communicate(timeout=None) blocks until exit).
+        out, err = proc.communicate(timeout=timeout or None)
         _release_job(proc)
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
     except subprocess.TimeoutExpired:
@@ -368,7 +369,8 @@ def _stream_in_process_group(argv: list, timeout: int, cancel=None):
     streamed_chars = 0
     capped = False
     last_flush = time.monotonic()
-    deadline = time.monotonic() + timeout
+    # timeout=0 → no deadline (run until exit / cancel). None disables the check.
+    deadline = (time.monotonic() + timeout) if timeout else None
     eofs = 0
 
     def _flush():
@@ -385,7 +387,7 @@ def _stream_in_process_group(argv: list, timeout: int, cancel=None):
             if cancel is not None and cancel.is_set():
                 _kill_tree(proc)
                 raise _Cancelled()
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 _kill_tree(proc)
                 raise subprocess.TimeoutExpired(argv, timeout)
             try:
@@ -501,13 +503,22 @@ def _prepare_command(args: dict):
     if _IS_WINDOWS:
         command = _rewrite_windows_redirects(command)
 
-    # Clamp the requested timeout into [1, SHELL_MAX_TIMEOUT]; default if absent.
+    # Timeout: int seconds, default SHELL_TIMEOUT, clamped to SHELL_MAX_TIMEOUT.
+    # SPECIAL CASE timeout=0 → NO limit (the command runs until it exits or the
+    # user stops it). Needed for legitimately long jobs (e.g. labeling hundreds of
+    # docs ≫ 600s). Safe here because the turn runs in a background thread (not
+    # tied to the HTTP connection) and the web UI shows live progress + a Stop
+    # button. Tradeoff: a truly-hung command must be stopped manually — see
+    # OPEN_QUESTIONS #18 (tech debt). 0 only takes effect when explicitly passed.
     timeout = args.get("timeout")
-    try:
-        timeout = int(timeout) if timeout else SHELL_TIMEOUT
-    except (TypeError, ValueError):
-        timeout = SHELL_TIMEOUT
-    timeout = max(1, min(timeout, SHELL_MAX_TIMEOUT))
+    if timeout == 0:
+        timeout = 0   # explicit no-limit
+    else:
+        try:
+            timeout = int(timeout) if timeout else SHELL_TIMEOUT
+        except (TypeError, ValueError):
+            timeout = SHELL_TIMEOUT
+        timeout = max(1, min(timeout, SHELL_MAX_TIMEOUT))
 
     for blocked in BLOCKED_COMMANDS:
         if blocked in command:
@@ -557,7 +568,11 @@ _SHELL_DESCRIPTION = (
     "narrow the range with grep/head/tail/sed to get exactly what you need.\n"
     f"Commands time out after {SHELL_TIMEOUT}s by default. For a long-running "
     f"command (GUI automation, a real data fetch, heavy processing), pass a "
-    f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT})."
+    f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT}). For a job that may "
+    f"run much longer than that (e.g. labeling hundreds of files), pass "
+    f"`timeout=0` to disable the limit entirely — it then runs until it finishes "
+    f"or the user stops it (use this only when you genuinely expect a very long, "
+    f"progress-producing job, since there's no auto-kill safety net)."
 )
 _SHELL_PARAMETERS = {
     "type": "object",
@@ -567,7 +582,9 @@ _SHELL_PARAMETERS = {
             "type": "integer",
             "description": f"Optional timeout in seconds (default {SHELL_TIMEOUT}, "
                            f"max {SHELL_MAX_TIMEOUT}). Raise it for long-running "
-                           f"commands so they aren't cut off.",
+                           f"commands so they aren't cut off. Pass 0 to disable the "
+                           f"limit for a genuinely long job (no auto-kill — relies "
+                           f"on the user's Stop button).",
         },
     },
     "required": ["command"],
