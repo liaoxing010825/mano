@@ -3,17 +3,44 @@
 Phase 1 (cloud validation) uses an OpenAI-compatible gateway. Migrating to the
 on-device daemon in Phase 2 means changing BASE_URL only.
 """
+import json
 import os
 import sys
 
-# macOS fork-safety: the threaded web server (ThreadingHTTPServer) spawns the
-# Kronos subprocess via fork+exec. On macOS, forking a multithreaded process that
-# has touched the Objective-C runtime (CoreFoundation/Accelerate via numpy/torch)
-# makes the ObjC runtime abort the child "on child side of fork pre-exec"
-# (SIGKILL -> a "Python quit unexpectedly" dialog). This flag disables that abort.
-# Must be set before any thread/fork is created, so we set it at import time —
-# config.py is imported first by every entrypoint. Don't overwrite an explicit one.
-os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+# ========== local machine preferences (NOT in git) ==========
+# Per-box overrides live in ~/.mano-alto/config.json so this machine can default
+# to e.g. on-device + real data without touching the repo's committed defaults
+# (which stay cloud/mock for Mac/cloud dev). Keys: backend / wind / quant.
+#
+# Single mechanism: resolve here at import time and write the values into
+# os.environ, so every reader — this module's constants below AND the wind/kronos
+# scripts the model runs as shell subprocesses (they inherit os.environ via
+# tools/shell_tool.py) — sees one source of truth. Precedence:
+#     CLI arg  >  ~/.mano-alto/config.json  >  hardcoded constant (cloud / mock)
+# realized by only filling an env var that is NOT already set: a CLI arg (written
+# to env by the entrypoint's main() before the values are consumed) therefore
+# wins, and a missing/!invalid file leaves the constants as the final fallback.
+MANO_HOME = os.environ.get(
+    "MANO_HOME", os.path.join(os.path.expanduser("~"), ".mano-alto")
+)
+LOCAL_CONFIG_PATH = os.path.join(MANO_HOME, "config.json")
+
+
+def _apply_local_config():
+    try:
+        with open(LOCAL_CONFIG_PATH, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (FileNotFoundError, ValueError, OSError):
+        return
+    for key, env in (("backend", "AGENT_BACKEND"),
+                     ("wind", "WIND_MODE"),
+                     ("quant", "QUANT_MODE")):
+        val = cfg.get(key)
+        if val is not None and env not in os.environ:
+            os.environ[env] = str(val)
+
+
+_apply_local_config()
 
 # ========== model / API ==========
 # The gateway uses an OpenAI-compatible interface with unified auth; the key is
@@ -78,6 +105,23 @@ def resolve_backend(name: str | None) -> dict:
     }
 
 
+def apply_cli_overrides(*, wind: str | None = None, quant: str | None = None):
+    """Apply --wind/--quant CLI args as the highest-precedence source.
+
+    Writes them into os.environ (so the wind/kronos shell subprocesses inherit
+    the choice) and syncs this module's mirror constants for the startup banner.
+    A None arg leaves the already-resolved value (file or constant) untouched.
+    Backend override is handled separately via agent.set_backend().
+    """
+    global WIND_MODE, QUANT_MODE
+    if wind:
+        os.environ["WIND_MODE"] = wind
+        WIND_MODE = wind
+    if quant:
+        os.environ["QUANT_MODE"] = quant
+        QUANT_MODE = quant
+
+
 # ========== agent guardrails ==========
 MAX_TURNS = 20                  # max tool-call turns
 MAX_CONTEXT_TOKENS = 30000      # context token ceiling
@@ -102,21 +146,16 @@ SHELL_TIMEOUT = int(os.environ.get("SHELL_TIMEOUT", "120"))       # default (s)
 SHELL_MAX_TIMEOUT = int(os.environ.get("SHELL_MAX_TIMEOUT", "600"))  # ceiling (s)
 MAX_REPEAT_CALLS = 3            # max identical consecutive tool calls
 
-# The shell tool runs the model's commands through bash on every platform. The
-# model emits POSIX/bash commands far more reliably than PowerShell (measured on
-# the on-device 35B: bash was idiomatic and complete; PowerShell silently dropped
-# half of compound tasks), and routing everything through one shell keeps macOS
-# and Windows behaviour identical. The tool description and every SKILL.md command
-# are written in bash dialect (ls/grep/cat/uv run ...), so a bash interpreter is
-# REQUIRED — there is no meaningful cmd.exe fallback (POSIX commands all fail in
-# cmd). On Windows that bash is Git for Windows' bash.exe; on macOS/Linux it's the
-# system bash. If none is found we raise a clear error rather than silently
-# degrading to a shell that can't run our commands (mirrors Claude Code, which
-# also defaults to bash everywhere and refuses to run without a POSIX shell).
-#
-# Alternative (not chosen): a PowerShell-native shell tool — viable only if a
-# future model is clearly stronger at PowerShell. See research/run-on-stick.md
-# "Shell dialect" and research/2026-06-10-shell-tool-investigation.md.
+# The shell tool runs the model's commands through bash (Git for Windows'
+# bash.exe). The model emits POSIX/bash commands far more reliably than
+# PowerShell (measured on the on-device 35B: bash was idiomatic and complete;
+# PowerShell silently dropped half of compound tasks). The tool description and
+# every SKILL.md command are written in bash dialect (ls/grep/cat/uv run ...), so
+# a bash interpreter is REQUIRED — there is no meaningful cmd.exe fallback (POSIX
+# commands all fail in cmd). If none is found we raise a clear error rather than
+# silently degrading. Windows-only capabilities that bash can't reach (e.g. the
+# Windows Search index) are wrapped inside skill scripts that shell out to
+# PowerShell internally, so the model still only ever emits bash.
 
 # Common Git-for-Windows install locations to probe when bash is not on PATH.
 # Covers default Program Files (64/32-bit), the per-user installer, and scoop.
@@ -130,18 +169,15 @@ _WINDOWS_BASH_CANDIDATES = (
 
 
 def _find_bash():
-    """Locate a bash executable. PATH first (handles any install location), then
-    known Git-for-Windows paths on Windows. Returns None if none found."""
+    """Locate Git-for-Windows bash: PATH first (any install location), then the
+    known install paths. Returns None if none found."""
     import shutil
     on_path = shutil.which("bash")
     if on_path:
         return on_path
-    if os.name == "nt":
-        for cand in _WINDOWS_BASH_CANDIDATES:
-            if cand and os.path.isfile(cand):
-                return cand
-    elif os.path.isfile("/bin/bash"):
-        return "/bin/bash"
+    for cand in _WINDOWS_BASH_CANDIDATES:
+        if cand and os.path.isfile(cand):
+            return cand
     return None
 
 
@@ -164,10 +200,7 @@ SHELL_PYTHON = os.environ.get("SHELL_PYTHON", sys.executable)
 # Shim dir lives under the user home (like ~/.mano-alto/skills_enabled.json), NOT
 # in data/: data/ is the model's shell cwd and gets cleaned/regenerated, so a
 # shim there could be wiped by a model `rm` mid-session. User-level = outside the
-# model's reach + shared across sessions.
-MANO_HOME = os.environ.get(
-    "MANO_HOME", os.path.join(os.path.expanduser("~"), ".mano-alto")
-)
+# model's reach + shared across sessions. (MANO_HOME defined at top of file.)
 SHELL_SHIM_DIR = os.path.join(MANO_HOME, "shims")
 
 # ========== paths ==========
@@ -177,6 +210,14 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 # The shell tool's cwd is fixed to data/, so the agent uses paths relative to it,
 # e.g. wind/market/600519_SH_daily.csv, memory/history.md.
 SHELL_CWD = DATA_DIR
+
+# ========== wind skill (data source) ==========
+# mock  = read pre-generated files under data/wind/ (zero deps; for orchestration
+#         testing). real = call the live WindPy API (needs a logged-in Wind
+#         terminal + the "修复 Python 接口" plugin fix). The wind fetch script
+#         (skills/wind/scripts/fetch.py) reads WIND_MODE from env; this constant
+#         mirrors it for the parent process (startup banner / reuse).
+WIND_MODE = os.environ.get("WIND_MODE", "mock")
 
 # ========== kronos skill (quant) ==========
 # mock  = return fixed signals (zero deps; for testing agent orchestration).

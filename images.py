@@ -27,16 +27,16 @@ IMAGE_TOKEN_COST = 1000
 def resolve_image(path: str) -> tuple[str | None, str | None]:
     """Resolve a user/agent-supplied image path under the data workspace.
 
-    Returns (abs_path, error). Jails to DATA_DIR (realpath prefix check) and
-    validates extension + size, so a bad path yields a clean message, not a crash.
+    Returns (abs_path, error). A relative path resolves under DATA_DIR (the
+    agent's workspace); an absolute path is taken as-is — this is a local
+    single-user tool, so reading e.g. a screenshot under ~/Pictures is fine and
+    expected. Validates extension + size so a bad path yields a clean message.
     """
     if not path:
         return None, "no image path given"
     data_root = os.path.realpath(DATA_DIR)
     full = path if os.path.isabs(path) else os.path.join(data_root, path)
     full = os.path.realpath(full)
-    if full != data_root and not full.startswith(data_root + os.sep):
-        return None, "image path is outside the data workspace"
     ext = os.path.splitext(full)[1].lower()
     if ext not in _EXT_MIME:
         return None, f"not a supported image type ({ext or 'no ext'}); use {', '.join(sorted(_EXT_MIME))}"
