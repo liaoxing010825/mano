@@ -673,11 +673,29 @@ def _cleanup_asr():
             pass
 
 
+def _port_in_use(port: int) -> bool:
+    """True if something is LISTENing on `port` (stdlib-only: try to bind)."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+            return False
+        except OSError:
+            return True
+
+
 def _port_owner_pid(port: int) -> int | None:
     """PID of the process LISTENing on `port`, or None. Used for idempotent
     startup: a stale server from a previous launch must be detected (and, with
-    --restart, replaced) instead of silently stacking a second instance."""
-    import psutil
+    --restart, replaced) instead of silently stacking a second instance.
+
+    Needs psutil for the PID; returns None if psutil is absent (the caller then
+    treats the port as 'in use by unknown' and relies on _port_in_use)."""
+    try:
+        import psutil
+    except ImportError:
+        return None
     for c in psutil.net_connections(kind="inet"):
         if (c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN
                 and c.pid):
@@ -688,19 +706,34 @@ def _port_owner_pid(port: int) -> int | None:
 def _ensure_port_free(port: int, restart: bool) -> None:
     """Make `port` available, or exit. Default: refuse (a server is already up).
     With restart=True: terminate the holder (and its children, e.g. a spawned ASR
-    daemon) so the new instance can bind. Mirrors the 35B daemon's port guard."""
+    daemon) so the new instance can bind. Mirrors the 35B daemon's port guard.
+
+    psutil is OPTIONAL (the agent's hard dep is only `openai`). Without it we can
+    still detect an occupied port (stdlib bind probe) and refuse; the kill-tree of
+    --restart needs psutil, so we say so rather than failing to import at startup."""
     import sys
-    pid = _port_owner_pid(port)
-    if pid is None:
+    if not _port_in_use(port):
         return
+    pid = _port_owner_pid(port)   # None if psutil missing
     if not restart:
         print("=" * 60)
-        print(f" A mano-alto server is ALREADY running on http://127.0.0.1:{port} (PID {pid}).")
+        who = f" (PID {pid})" if pid else ""
+        print(f" A server is ALREADY running on http://127.0.0.1:{port}{who}.")
         print(" Not starting a second one. Use --restart to replace it,")
         print(" or stop it first.")
         print("=" * 60)
         sys.exit(0)
-    import psutil
+    try:
+        import psutil
+    except ImportError:
+        print(f"[restart] port :{port} is in use but psutil is not installed, so "
+              f"the existing process can't be auto-stopped. Stop it manually "
+              f"(e.g. `pkill -f server.py`) and retry, or `pip install psutil`.")
+        sys.exit(1)
+    if pid is None:
+        print(f"[restart] port :{port} is in use but its owner PID couldn't be "
+              f"determined. Stop it manually and retry.")
+        sys.exit(1)
     print(f"[restart] stopping existing server on :{port} (PID {pid}) ...")
     try:
         proc = psutil.Process(pid)
@@ -720,7 +753,7 @@ def _ensure_port_free(port: int, restart: bool) -> None:
         pass
     # Wait for the OS to release the listening socket before we bind.
     for _ in range(20):
-        if _port_owner_pid(port) is None:
+        if not _port_in_use(port):
             break
         time.sleep(0.25)
 
