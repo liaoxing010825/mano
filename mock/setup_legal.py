@@ -25,26 +25,24 @@ import sys
 from docx import Document
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Workspace single source of truth (~/.mano-alto/workspace, honors MANO_ALTO_WORKSPACE)
-# so the demo materials land where the agent actually looks, not the repo tree.
 sys.path.insert(0, BASE_DIR)
 from config import DATA_DIR  # noqa: E402
-LEGAL_DIR = os.path.join(DATA_DIR, "legal")
-CONTRACTS_DIR = os.path.join(LEGAL_DIR, "contracts")
-TRUTH_PATH = os.path.join(LEGAL_DIR, "labels_truth.json")
 
-# Demo packaging: the due-diligence materials arrive as an ENCRYPTED zip (the
-# realistic way sensitive files are sent), with the password recorded separately
-# in a project note the agent must find (via file-search) before it can open the
-# pile. All synthetic — no real people or real passwords. The note is demo
-# material the agent DISCOVERS by reading files — it is NOT the real memory store.
-INBOX_DIR = os.path.join(DATA_DIR, "inbox")            # where the zip lands
-ENC_ZIP = os.path.join(INBOX_DIR, "宏远并购_尽调材料.zip")
+# The encrypted zip + password note are the USER'S OWN files, scattered in a
+# normal (visible) location — so they're Spotlight-indexable and file-search can
+# find them, AND it matches the demo narrative (the agent goes hunting through the
+# user's real folders). They must NOT live in the agent's hidden ~/.mano-alto
+# workspace: dot-dirs aren't indexed, so file-search couldn't find them there.
+USER_DIR = os.path.join(os.path.expanduser("~"), "Documents", "尽调-宏远并购")
+ENC_ZIP = os.path.join(USER_DIR, "宏远并购_尽调材料.zip")
 ZIP_PASSWORD = "HY2026dd!"                                     # synthetic
-# The note is dropped under a personal-notes folder, NOT next to the zip, so the
-# agent has to actually search for it by project name (mirrors real life).
-NOTES_DIR = os.path.join(DATA_DIR, "memory", "notes")
-PASSWORD_NOTE = os.path.join(NOTES_DIR, "项目备忘_宏远并购.md")
+PASSWORD_NOTE = os.path.join(USER_DIR, "项目备忘_宏远并购.md")
+
+# Contracts are staged here only to build the zip, then removed (the zip is the
+# entry point). The ground-truth oracle is an internal scoring artifact, not part
+# of the demo the agent sees, so it stays under the workspace.
+CONTRACTS_DIR = os.path.join(DATA_DIR, "legal", "contracts")
+TRUTH_PATH = os.path.join(DATA_DIR, "legal", "labels_truth.json")
 SENSITIVE_IMG = os.path.join(CONTRACTS_DIR, "C006_身份证扫描件.png")
 
 # Reusable clause fragments. The change-of-control clause is the M&A red flag;
@@ -248,7 +246,7 @@ def _write_sensitive_image():
 def _write_password_note():
     """A personal project note that happens to record the zip password. The agent
     finds it by searching for the project name, then reads the password out."""
-    os.makedirs(NOTES_DIR, exist_ok=True)
+    os.makedirs(USER_DIR, exist_ok=True)
     body = (
         "# 项目备忘 · 宏远并购尽调\n\n"
         "- 对方法务今天把目标公司的尽调材料发过来了，打包成加密压缩包。\n"
@@ -262,17 +260,17 @@ def _write_password_note():
 
 
 def _pack_encrypted_zip():
-    """Zip the contracts + the ID image into a password-protected archive under
-    data/inbox/, then REMOVE the loose contracts dir so the only way in is to find
-    the password and unzip (the real demo flow). Uses the system `zip -P`."""
-    os.makedirs(INBOX_DIR, exist_ok=True)
+    """Zip the contracts + the ID image into a password-protected archive in the
+    user's folder, then REMOVE the loose contracts dir so the only way in is to
+    find the password and unzip (the real demo flow). Uses the system `zip -P`."""
+    os.makedirs(USER_DIR, exist_ok=True)
     if os.path.isfile(ENC_ZIP):
         os.remove(ENC_ZIP)
-    # zip from inside data/legal so archive paths are contracts/<file>.
-    files = ["contracts"]
+    # zip from inside the staging dir so archive paths are contracts/<file>.
+    stage = os.path.dirname(CONTRACTS_DIR)
     subprocess.run(
-        ["zip", "-r", "-P", ZIP_PASSWORD, ENC_ZIP] + files,
-        cwd=LEGAL_DIR, check=True, capture_output=True,
+        ["zip", "-r", "-P", ZIP_PASSWORD, ENC_ZIP, "contracts"],
+        cwd=stage, check=True, capture_output=True,
     )
     return ENC_ZIP
 
@@ -303,17 +301,18 @@ def main():
         json.dump(truth, f, ensure_ascii=False, indent=2)
     print(f"  wrote ground truth -> {os.path.relpath(TRUTH_PATH, DATA_DIR)}")
 
-    # Package: encrypt into inbox, drop the password note elsewhere, and remove
-    # the loose contracts so the demo really starts from "a locked zip".
+    # Package: encrypt into the user's folder, drop the password note alongside,
+    # and remove the loose contracts so the demo starts from "a locked zip".
     zip_path = _pack_encrypted_zip()
     note = _write_password_note()
     import shutil
     shutil.rmtree(CONTRACTS_DIR)   # only the encrypted zip remains as the entry point
 
-    print(f"  packed -> {os.path.relpath(zip_path, DATA_DIR)} (encrypted, pw in note)")
-    print(f"  password note -> {os.path.relpath(note, DATA_DIR)}")
-    print(f"\nDemo ready (under {DATA_DIR}): encrypted zip in inbox/, password in a "
-          f"project note under memory/notes/, ground truth at legal/labels_truth.json")
+    print(f"  packed -> {zip_path} (encrypted, pw in note)")
+    print(f"  password note -> {note}")
+    print(f"\nDemo ready: encrypted zip + password note under {USER_DIR} "
+          f"(user's own files, Spotlight-indexable). Ground truth (internal oracle) "
+          f"at {TRUTH_PATH}.")
 
 
 if __name__ == "__main__":
