@@ -14,10 +14,13 @@ Security: Phase 1 minimal sandbox (blocklist + cwd). Production needs
 chroot/namespace isolation.
 """
 import os
+import queue
 import re
 import shlex
 import signal
 import subprocess
+import threading
+import time
 
 from config import (
     DATA_DIR, MAX_OUTPUT_CHARS, SHELL_CAT_GUARD_BYTES, SHELL_EXECUTABLE,
@@ -255,16 +258,10 @@ def _terminate_job(job) -> None:
         k32.CloseHandle(job)
 
 
-def _run_in_process_group(argv: list, timeout: int):
-    """Run argv in its own process group; on timeout, kill the WHOLE group.
-
-    Python's subprocess.run(timeout=) only kills the direct child (bash), leaving
-    grandchildren orphaned. We put the child in a fresh process group and, on
-    timeout, signal the whole group so no descendant survives.
-
-    Returns a CompletedProcess-like object with .stdout/.stderr/.returncode.
-    Raises subprocess.TimeoutExpired (after the group is killed) on timeout.
-    """
+def _spawn(argv: list) -> subprocess.Popen:
+    """Spawn argv in its OWN process group / Job Object so a later kill reaps the
+    whole tree (not just the bash we launched). Shared by the blocking and
+    streaming runners so the kill semantics have a single source of truth."""
     popen_kwargs = dict(
         cwd=DATA_DIR, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace",
@@ -276,24 +273,148 @@ def _run_in_process_group(argv: list, timeout: int):
     else:
         # New session => new process group led by the child; killpg hits the tree.
         popen_kwargs["start_new_session"] = True
-
     proc = subprocess.Popen(argv, **popen_kwargs)
-    # On Windows, contain bash in a Job Object so timeout kills detached bg jobs
-    # too (taskkill /T can't reach them). Assigned right after spawn; held on the
-    # proc so _kill_tree can terminate it. None -> _kill_tree falls back to taskkill.
+    # On Windows, contain bash in a Job Object so a kill reaps detached bg jobs
+    # too (taskkill /T can't reach them). None -> _kill_tree falls back to taskkill.
     if _IS_WINDOWS:
         proc._job = _assign_job_object(proc.pid)  # type: ignore[attr-defined]
+    return proc
+
+
+def _release_job(proc: subprocess.Popen) -> None:
+    """Close a Windows Job Object handle on the success path (no-op elsewhere)."""
+    if _IS_WINDOWS and getattr(proc, "_job", None):
+        import ctypes
+        ctypes.WinDLL("kernel32").CloseHandle(proc._job)
+
+
+def _run_in_process_group(argv: list, timeout: int):
+    """Run argv in its own process group; on timeout, kill the WHOLE group.
+
+    Python's subprocess.run(timeout=) only kills the direct child (bash), leaving
+    grandchildren orphaned. We put the child in a fresh process group and, on
+    timeout, signal the whole group so no descendant survives.
+
+    Returns a CompletedProcess-like object with .stdout/.stderr/.returncode.
+    Raises subprocess.TimeoutExpired (after the group is killed) on timeout.
+    """
+    proc = _spawn(argv)
     try:
         out, err = proc.communicate(timeout=timeout)
-        if _IS_WINDOWS and getattr(proc, "_job", None):
-            import ctypes
-            ctypes.WinDLL("kernel32").CloseHandle(proc._job)  # done, release it
+        _release_job(proc)
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
         # Drain whatever the (now-dead) pipes have so fds close cleanly.
         try:
             proc.communicate(timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+
+
+class _Cancelled(Exception):
+    """Raised by the streaming runner when a cancel Event is set mid-run."""
+
+
+# Streaming progress throttle: coalesce stdout/stderr lines and flush to the UI at
+# most every _PROGRESS_INTERVAL seconds OR once the pending buffer hits
+# _PROGRESS_FLUSH_CHARS, whichever first — so a fast loop yields a few events/sec,
+# not thousands. After _PROGRESS_CAP_CHARS streamed in one run, stop emitting
+# progress (the full output keeps accumulating for the final truncation).
+_PROGRESS_INTERVAL = 0.25
+_PROGRESS_FLUSH_CHARS = 1500
+_PROGRESS_CAP_CHARS = 200_000
+
+
+def _stream_in_process_group(argv: list, timeout: int, cancel=None):
+    """Run argv, yielding ("progress", text) as stdout/stderr arrive, then a final
+    ("done", stdout, stderr, returncode). Preserves the process-group/Job-Object
+    timeout-kill semantics; also kills the tree if `cancel` is set mid-run.
+
+    Cross-platform reader: two daemon threads drain the pipes into a queue (no
+    select(), which is POSIX-only). The main loop polls the queue in small slices
+    so it can check the deadline and the cancel flag promptly.
+    """
+    proc = _spawn(argv)
+    q: "queue.Queue" = queue.Queue()
+
+    def _reader(pipe, tag):
+        try:
+            for line in iter(pipe.readline, ""):
+                q.put((tag, line))
+        finally:
+            q.put((tag, None))   # EOF sentinel
+
+    t_out = threading.Thread(target=_reader, args=(proc.stdout, "out"), daemon=True)
+    t_err = threading.Thread(target=_reader, args=(proc.stderr, "err"), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    stdout_parts: list[str] = []
+    stderr_parts: list[str] = []
+    pending: list[str] = []
+    streamed_chars = 0
+    capped = False
+    last_flush = time.monotonic()
+    deadline = time.monotonic() + timeout
+    eofs = 0
+
+    def _flush():
+        nonlocal pending, last_flush
+        if pending:
+            chunk = "".join(pending)
+            pending = []
+            last_flush = time.monotonic()
+            return chunk
+        return None
+
+    try:
+        while eofs < 2:
+            if cancel is not None and cancel.is_set():
+                _kill_tree(proc)
+                raise _Cancelled()
+            if time.monotonic() >= deadline:
+                _kill_tree(proc)
+                raise subprocess.TimeoutExpired(argv, timeout)
+            try:
+                tag, line = q.get(timeout=0.1)
+            except queue.Empty:
+                # idle slice — maybe time to flush coalesced progress
+                if time.monotonic() - last_flush >= _PROGRESS_INTERVAL:
+                    c = _flush()
+                    if c:
+                        yield ("progress", c)
+                continue
+            if line is None:
+                eofs += 1
+                continue
+            if tag == "out":
+                stdout_parts.append(line)
+            else:
+                stderr_parts.append(line)
+                line = f"[stderr] {line}"
+            if not capped:
+                pending.append(line)
+                streamed_chars += len(line)
+                if streamed_chars >= _PROGRESS_CAP_CHARS:
+                    pending.append("\n[... output continues, streaming paused ...]\n")
+                    capped = True
+                if (len("".join(pending)) >= _PROGRESS_FLUSH_CHARS
+                        or time.monotonic() - last_flush >= _PROGRESS_INTERVAL):
+                    c = _flush()
+                    if c:
+                        yield ("progress", c)
+        # drain any final coalesced progress
+        c = _flush()
+        if c:
+            yield ("progress", c)
+        proc.wait(timeout=5)
+        _release_job(proc)
+        yield ("done", "".join(stdout_parts), "".join(stderr_parts), proc.returncode)
+    except (subprocess.TimeoutExpired, _Cancelled):
+        try:
+            proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
             pass
         raise
@@ -355,46 +476,13 @@ def _truncate_output(output: str) -> str:
     )
 
 
-@register_tool(
-    name="shell",
-    summary="Run a shell command to read, search, and process local files.",
-    description=(
-        "Execute a shell command. The working directory is ALREADY data/, so use "
-        "paths RELATIVE TO data/ — e.g. wind/market/600519_SH_daily.csv, NOT "
-        "data/wind/market/600519_SH_daily.csv. Do not prefix paths with `data/` "
-        "(that points at a non-existent data/data/) and do not `cd` elsewhere.\n"
-        "For reading files efficiently, prefer targeted commands over dumping whole "
-        "files: use `ls` to inspect directories, `wc -l` to gauge size, `grep` to "
-        "find keywords (ratings, target prices, metrics), and `head`/`tail` to read "
-        "fragments. Avoid `cat` on large files.\n"
-        "You can also run `python3 -c` for computation, write files, etc. Output "
-        "over 4000 characters is truncated (head + tail kept, middle dropped), so "
-        "narrow the range with grep/head/tail/sed to get exactly what you need.\n"
-        f"Commands time out after {SHELL_TIMEOUT}s by default. For a long-running "
-        f"command (GUI automation, a real data fetch, heavy processing), pass a "
-        f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT})."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "command": {
-                "type": "string",
-                "description": "The shell command to execute.",
-            },
-            "timeout": {
-                "type": "integer",
-                "description": f"Optional timeout in seconds (default {SHELL_TIMEOUT}, "
-                               f"max {SHELL_MAX_TIMEOUT}). Raise it for long-running "
-                               f"commands so they aren't cut off.",
-            },
-        },
-        "required": ["command"],
-    },
-)
-def tool_shell(args: dict) -> str:
+def _prepare_command(args: dict):
+    """Shared guards for both shell entry points. Returns either
+    (command, timeout) ready to run, or ("__error__", message) if a guard fired
+    (empty/blocked/cat-guard/no-bash) — the caller surfaces message as the result."""
     command = args.get("command", "")
     if not command.strip():
-        return "Error: empty command"
+        return "__error__", "Error: empty command"
 
     # On Windows, fix CMD-style `2>nul`/`>nul` the model sometimes emits before it
     # creates a junk `nul` file in cwd (bash treats nul as a plain filename). Only
@@ -412,22 +500,106 @@ def tool_shell(args: dict) -> str:
 
     for blocked in BLOCKED_COMMANDS:
         if blocked in command:
-            return f"Error: command blocked by safety policy (contains '{blocked}')"
+            return "__error__", f"Error: command blocked by safety policy (contains '{blocked}')"
 
     guidance = _cat_guard(command)
     if guidance is not None:
-        return guidance
+        return "__error__", guidance
 
     # A bash interpreter is required — our commands and SKILL.md are bash dialect.
     # If none was found, say so clearly instead of running them through cmd.exe
     # (where every POSIX command silently fails). See config._find_bash.
     if not SHELL_EXECUTABLE:
-        return (
+        return "__error__", (
             "Error: no bash interpreter found. This agent runs commands through "
             "bash on every platform. On Windows, install Git for Windows "
             "(provides bash.exe) or set AGENT_SHELL to a bash path; on macOS/Linux "
             "ensure bash is installed and on PATH."
         )
+    return command, timeout
+
+
+def _assemble_result(stdout: str, stderr: str) -> str:
+    """Combine stdout + stderr and truncate — identical for the blocking and
+    streaming paths so the model-facing result is the same either way."""
+    output = stdout or ""
+    if stderr:
+        output += f"\n[stderr]: {stderr}"
+    if not output.strip():
+        return "(no output)"
+    return _truncate_output(output)
+
+
+_SHELL_DESCRIPTION = (
+    "Execute a shell command. The working directory is ALREADY data/, so use "
+    "paths RELATIVE TO data/ — e.g. wind/market/600519_SH_daily.csv, NOT "
+    "data/wind/market/600519_SH_daily.csv. Do not prefix paths with `data/` "
+    "(that points at a non-existent data/data/) and do not `cd` elsewhere.\n"
+    "For reading files efficiently, prefer targeted commands over dumping whole "
+    "files: use `ls` to inspect directories, `wc -l` to gauge size, `grep` to "
+    "find keywords (ratings, target prices, metrics), and `head`/`tail` to read "
+    "fragments. Avoid `cat` on large files.\n"
+    "You can also run `python3 -c` for computation, write files, etc. Output "
+    "over 4000 characters is truncated (head + tail kept, middle dropped), so "
+    "narrow the range with grep/head/tail/sed to get exactly what you need.\n"
+    f"Commands time out after {SHELL_TIMEOUT}s by default. For a long-running "
+    f"command (GUI automation, a real data fetch, heavy processing), pass a "
+    f"larger `timeout` (seconds, up to {SHELL_MAX_TIMEOUT})."
+)
+_SHELL_PARAMETERS = {
+    "type": "object",
+    "properties": {
+        "command": {"type": "string", "description": "The shell command to execute."},
+        "timeout": {
+            "type": "integer",
+            "description": f"Optional timeout in seconds (default {SHELL_TIMEOUT}, "
+                           f"max {SHELL_MAX_TIMEOUT}). Raise it for long-running "
+                           f"commands so they aren't cut off.",
+        },
+    },
+    "required": ["command"],
+}
+
+
+def tool_shell_stream(args: dict, cancel=None):
+    """Streaming shell handler (registry `stream=`). Yields ("progress", text)
+    chunks as output arrives, then ("result", final_string). The final string is
+    identical to what tool_shell() returns for the same command, so the model sees
+    the same thing whether or not the UI streamed."""
+    command, timeout = _prepare_command(args)
+    if command == "__error__":
+        yield ("result", timeout)   # timeout holds the error/guidance message
+        return
+    try:
+        final = None
+        for item in _stream_in_process_group([SHELL_EXECUTABLE, "-c", command],
+                                             timeout, cancel=cancel):
+            if item[0] == "progress":
+                yield ("progress", item[1])
+            else:  # ("done", stdout, stderr, rc)
+                final = _assemble_result(item[1], item[2])
+        yield ("result", final if final is not None else "(no output)")
+    except _Cancelled:
+        yield ("result", "[stopped by user] command was cancelled (process tree killed).")
+    except subprocess.TimeoutExpired:
+        yield ("result",
+               f"Error: command timed out after {timeout}s (process tree killed). "
+               f"If it needs longer, retry with a larger `timeout` (up to {SHELL_MAX_TIMEOUT}).")
+    except Exception as e:  # noqa: BLE001 - never let an exception break the loop
+        yield ("result", f"Error: {e}")
+
+
+@register_tool(
+    name="shell",
+    summary="Run a shell command to read, search, and process local files.",
+    description=_SHELL_DESCRIPTION,
+    parameters=_SHELL_PARAMETERS,
+    stream=tool_shell_stream,
+)
+def tool_shell(args: dict) -> str:
+    command, timeout = _prepare_command(args)
+    if command == "__error__":
+        return timeout   # holds the error/guidance message
 
     try:
         # Route through bash on every platform (the model emits bash reliably;
@@ -441,10 +613,4 @@ def tool_shell(args: dict) -> str:
     except Exception as e:  # noqa: BLE001 - never let an exception break the loop
         return f"Error: {e}"
 
-    output = result.stdout or ""
-    if result.stderr:
-        output += f"\n[stderr]: {result.stderr}"
-    if not output.strip():
-        return "(no output)"
-
-    return _truncate_output(output)
+    return _assemble_result(result.stdout or "", result.stderr or "")

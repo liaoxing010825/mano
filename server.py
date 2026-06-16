@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 import config
+import eventlog
 import store
 from agent import Conversation, set_backend
 
@@ -74,6 +75,12 @@ def _save_uploaded_images(items: list) -> list:
 # `record` is the persisted session dict (store schema); convo is rehydrated from it.
 _SESSIONS: dict[str, dict] = {}
 _SESSIONS_LOCK = threading.Lock()
+# Guards the check-and-set of a session's `running` flag at turn START. The
+# per-session lock can't serve this — _run_turn holds it for the WHOLE turn
+# (possibly hours) — so we use this short-held lock just to make "if not running:
+# mark running + spawn" atomic, preventing two concurrent POSTs from launching two
+# background turns on the same Conversation.
+_START_LOCK = threading.Lock()
 
 # ASR daemon is spawned on demand and self-exits when idle (see asr/asr_daemon.py).
 # We hold the Popen to avoid double-spawning and to clean up at server exit.
@@ -153,16 +160,92 @@ def _get_session(session_id: str | None) -> tuple[str, dict]:
             if record:
                 convo = Conversation(messages=record.get("messages"),
                                      peak_tokens=record.get("peak_tokens"))
-                sess = {"convo": convo, "record": record, "lock": threading.Lock()}
+                sess = {"convo": convo, "record": record, "lock": threading.Lock(),
+                        "running": False, "cancel": None, "thread": None}
                 _SESSIONS[session_id] = sess
                 return session_id, sess
 
         # New session.
         new_id = uuid.uuid4().hex[:12]
         record = store.new_session(new_id)
-        sess = {"convo": Conversation(), "record": record, "lock": threading.Lock()}
+        sess = {"convo": Conversation(), "record": record, "lock": threading.Lock(),
+                "running": False, "cancel": None, "thread": None}
         _SESSIONS[new_id] = sess
         return new_id, sess
+
+
+def _run_turn(session_id: str, session: dict, message: str, image_paths: list,
+              cancel: threading.Event) -> None:
+    """Execute one turn in the BACKGROUND, appending every agent event to the
+    session's append-only event log so the UI can poll it. Decoupled from any HTTP
+    connection — survives page refresh / network drop (but not server-process
+    death; see plan). Holds the per-session lock for the turn's duration so a
+    second concurrent turn for the same session is rejected upstream.
+
+    Mirrors the previous inline persistence: a coarse store.update_turn checkpoint
+    at each tool_result and at turn end (model messages[], peak_tokens, turns[]),
+    while the fine-grained live stream goes to the jsonl.
+    """
+    convo = session["convo"]
+    record = session["record"]
+    turn_events: list = []
+    final_text = ""
+    stats: dict = {}
+    status = "ok"
+    # `running` was set True by the handler under _START_LOCK before spawning; we
+    # hold the per-session lock for the turn's duration (serializes turns) and
+    # clear running in the finally.
+    with session["lock"]:
+        try:
+            try:
+                store.start_turn(record, message, images=image_paths)
+            except Exception:  # noqa: BLE001
+                pass
+            eventlog.append(session_id, {
+                "type": "turn_start", "user": message, "images": image_paths,
+            })
+            try:
+                for event in convo.send(message, images=image_paths, cancel=cancel):
+                    et = event["type"]
+                    if et == "final":
+                        final_text = event.get("text", "")
+                        stats = {"turns": event.get("turns"),
+                                 "tool_calls": event.get("tool_calls"),
+                                 "peak_tokens": event.get("peak_tokens"),
+                                 "timings": event.get("timings")}
+                    elif et == "error":
+                        final_text = f"[error] {event.get('text', '')}"
+                        status = "stopped" if cancel.is_set() else "error"
+                    elif et != "tool_progress":
+                        # tool_progress is UI-only; everything else is a render event.
+                        turn_events.append(event)
+                    eventlog.append(session_id, event)
+                    # Coarse persistence checkpoint at each completed tool call.
+                    if et == "tool_result":
+                        try:
+                            store.update_turn(record, events=turn_events,
+                                              final=final_text, stats=stats,
+                                              messages=convo.messages,
+                                              peak_tokens=convo.peak_tokens)
+                        except Exception:  # noqa: BLE001
+                            pass
+            except Exception as e:  # noqa: BLE001
+                status = "error"
+                eventlog.append(session_id, {"type": "error", "text": str(e)})
+                final_text = final_text or f"[error] {e}"
+            # Final coarse checkpoint (runs whether the loop finished or raised).
+            try:
+                store.update_turn(record, events=turn_events,
+                                  final=final_text, stats=stats,
+                                  messages=convo.messages,
+                                  peak_tokens=convo.peak_tokens)
+            except Exception:  # noqa: BLE001
+                pass
+            eventlog.append(session_id, {"type": "turn_end", "status": status})
+        finally:
+            session["running"] = False
+            session["thread"] = None
+            session["cancel"] = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -400,9 +483,31 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "missing session_id"}, status=400)
             return
         with _SESSIONS_LOCK:
-            _SESSIONS.pop(sid, None)   # evict from memory if loaded
+            sess = _SESSIONS.pop(sid, None)   # evict from memory if loaded
+        if sess and sess.get("cancel"):
+            sess["cancel"].set()   # stop a running turn before removing its files
         removed = store.delete_session(sid)
+        eventlog.delete(sid)       # also remove the append-only event log
         self._send_json({"ok": removed, "session_id": sid})
+
+    def _handle_session_stop(self):
+        """Cancel a running background turn. Body JSON or ?session= query: the
+        per-session cancel Event is set; it's checked between tool calls and inside
+        the shell stream runner, which kills the subprocess tree promptly. Idempotent."""
+        sid = (parse_qs(urlparse(self.path).query).get("session") or [""])[0]
+        if not sid:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                sid = (payload.get("session_id") or payload.get("session") or "").strip()
+            except (ValueError, json.JSONDecodeError):
+                pass
+        sess = _SESSIONS.get(sid)
+        if sess and sess.get("running") and sess.get("cancel"):
+            sess["cancel"].set()
+            self._send_json({"ok": True, "stopping": True})
+        else:
+            self._send_json({"ok": True, "stopping": False})
 
     def _handle_onboarding(self):
         """First-run onboarding submit. Body JSON: {answers: {about_user, ...}} or
@@ -438,6 +543,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "session not found"}, status=404)
             else:
                 self._send_json(record)
+        elif parsed.path == "/api/session/events":
+            qs = parse_qs(parsed.query)
+            sid = (qs.get("session") or [""])[0]
+            try:
+                offset = int((qs.get("offset") or ["0"])[0])
+            except ValueError:
+                offset = 0
+            events, new_offset = eventlog.read_since(sid, offset)
+            running = bool(_SESSIONS.get(sid, {}).get("running"))
+            self._send_json({"events": events, "offset": new_offset, "running": running})
         elif parsed.path == "/api/file":
             self._handle_file_read(parse_qs(parsed.query))
         elif parsed.path == "/api/onboarding":
@@ -565,6 +680,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session/delete":
             self._handle_session_delete()
             return
+        if path == "/api/session/stop":
+            self._handle_session_stop()
+            return
         if path == "/api/onboarding":
             self._handle_onboarding()
             return
@@ -594,65 +712,24 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"empty message")
             return
 
-        # SSE stream. Close the connection when done so the browser's fetch reader
-        # sees the stream end (no Content-Length otherwise).
-        self.close_connection = True
-        self._send_headers(200, "text/event-stream; charset=utf-8", {
-            "Cache-Control": "no-cache",
-            "Connection": "close",
-            "X-Accel-Buffering": "no",
-        })
-        self._sse(json.dumps({"type": "session", "session_id": session_id}))
-
-        # Serialize turns within a session (ordered history matters).
-        convo = session["convo"]
-        record = session["record"]
-        turn_events: list = []   # tool_call/tool_result/compaction, for re-render
-        final_text = ""
-        stats = {}
-        with session["lock"]:
-            # Archive the session the moment the task starts: open a placeholder
-            # turn and persist now, so it appears in /api/sessions immediately and
-            # survives a mid-turn crash. update_turn() overwrites this same turn.
-            try:
-                store.start_turn(record, message, images=image_paths)
-            except Exception:  # noqa: BLE001 - never let persistence break the response
-                pass
-            try:
-                for event in convo.send(message, images=image_paths):
-                    if event["type"] == "final":
-                        final_text = event.get("text", "")
-                        stats = {"turns": event.get("turns"),
-                                 "tool_calls": event.get("tool_calls"),
-                                 "peak_tokens": event.get("peak_tokens"),
-                                 "timings": event.get("timings")}
-                    elif event["type"] == "error":
-                        final_text = f"[error] {event.get('text', '')}"
-                    else:
-                        turn_events.append(event)
-                    self._sse(json.dumps(event, ensure_ascii=False))
-                    # Incremental archive at each completed tool call.
-                    if event["type"] == "tool_result":
-                        try:
-                            store.update_turn(record, events=turn_events,
-                                              final=final_text, stats=stats,
-                                              messages=convo.messages,
-                                              peak_tokens=convo.peak_tokens)
-                        except Exception:  # noqa: BLE001
-                            pass
-            except Exception as e:  # noqa: BLE001
-                self._sse(json.dumps({"type": "error", "text": str(e)}))
-            # Final overwrite of the in-progress turn (complete events + final +
-            # stats). Runs whether the loop finished cleanly or raised, so a
-            # partial turn still records what it got.
-            try:
-                store.update_turn(record, events=turn_events,
-                                  final=final_text, stats=stats,
-                                  messages=convo.messages,
-                                  peak_tokens=convo.peak_tokens)
-            except Exception:  # noqa: BLE001 - never let persistence break the response
-                pass
-        self._sse("[DONE]")
+        # Start the turn in the BACKGROUND and return immediately. The turn appends
+        # its events to the session's jsonl; the client polls /api/session/events.
+        # This decouples a long turn from the HTTP connection (survives refresh /
+        # network drop). The check-and-set of `running` is atomic under _START_LOCK
+        # so two concurrent POSTs can't launch two turns on the same Conversation.
+        with _START_LOCK:
+            if session.get("running"):
+                self._send_json({"session_id": session_id, "started": False, "reason": "busy"})
+                return
+            session["running"] = True
+            cancel = threading.Event()
+            session["cancel"] = cancel
+            t = threading.Thread(target=_run_turn,
+                                 args=(session_id, session, message, image_paths, cancel),
+                                 daemon=True)
+            session["thread"] = t
+            t.start()
+        self._send_json({"session_id": session_id, "started": True})
 
     def _sse(self, data: str):
         try:

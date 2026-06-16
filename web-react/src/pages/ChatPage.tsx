@@ -13,10 +13,13 @@ import {
   listSessions,
   getSession,
   deleteSession,
-  streamChat,
+  startChat,
+  fetchEvents,
+  stopChat,
   type SessionSummary,
   type ToolEvent,
   type TurnStats,
+  type LogEvent,
 } from "../api";
 
 // A rendered turn in the chat view.
@@ -28,7 +31,10 @@ interface ChatTurn {
   stats: TurnStats | null;
   streaming: boolean;
   error?: boolean;
+  liveOutput?: string; // transient: live shell stdout for the in-flight tool (not persisted)
 }
+
+const POLL_MS = 1000;
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -37,9 +43,14 @@ export default function ChatPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const { confirm, dialog } = useConfirm();
+  // Polling state: which session we're polling, byte offset consumed, and guards
+  // so polls never overlap and a stale session's poll can't clobber the view.
+  const pollSidRef = useRef<string | null>(null);
+  const offsetRef = useRef(0);
+  const pollingRef = useRef(false);
+  const pollTimerRef = useRef<number | null>(null);
 
   function refreshSessions() {
     listSessions().then(setSessions).catch(() => {});
@@ -48,6 +59,7 @@ export default function ChatPage() {
     refreshSessions();
     const sid = searchParams.get("sid");
     if (sid) openSession(sid);
+    return () => stopPolling();   // stop the poll timer on unmount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -59,32 +71,167 @@ export default function ChatPage() {
     setSearchParams(id ? { sid: id } : {}, { replace: true });
   }
 
+  // ---- unified event reducer: builds turns[] from the event stream. Used for
+  // BOTH live polling and reload (feed it the whole log from offset 0). One path.
+  function applyEvent(ev: LogEvent) {
+    setTurns((prev) => {
+      const next = [...prev];
+      const last = () => next[next.length - 1];
+      switch (ev.type) {
+        case "turn_start":
+          next.push({
+            user: ev.user || "",
+            images: (ev.images || []).map(
+              (p) => "/api/file?path=" + encodeURIComponent(p) + "&raw=1",
+            ),
+            events: [],
+            final: "",
+            stats: null,
+            streaming: true,
+            liveOutput: "",
+          });
+          break;
+        case "tool_call":
+        case "tool_result":
+        case "compaction":
+          if (last()) {
+            const t = { ...last() };
+            t.events = [...t.events, ev as unknown as ToolEvent];
+            if (ev.type === "tool_result") t.liveOutput = ""; // settled; clear live
+            next[next.length - 1] = t;
+          }
+          break;
+        case "tool_progress":
+          if (last()) {
+            next[next.length - 1] = {
+              ...last(),
+              liveOutput: (last().liveOutput || "") + ev.chunk,
+            };
+          }
+          break;
+        case "final":
+          if (last()) {
+            next[next.length - 1] = {
+              ...last(),
+              final: ev.text,
+              stats: { turns: ev.turns, tool_calls: ev.tool_calls, peak_tokens: ev.peak_tokens, timings: ev.timings },
+              streaming: false,
+              liveOutput: "",
+            };
+          }
+          break;
+        case "error":
+          if (last()) {
+            next[next.length - 1] = {
+              ...last(),
+              final: last().final || "[错误] " + ev.text,
+              streaming: false,
+              error: true,
+              liveOutput: "",
+            };
+          }
+          break;
+        case "turn_end":
+          if (last() && last().streaming) {
+            next[next.length - 1] = { ...last(), streaming: false, liveOutput: "" };
+          }
+          break;
+      }
+      return next;
+    });
+  }
+
+  // ---- polling loop: pulls new events for the active session until !running ----
+  function stopPolling() {
+    pollingRef.current = false;
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }
+
+  async function pollOnce(sid: string): Promise<boolean> {
+    const page = await fetchEvents(sid, offsetRef.current);
+    if (pollSidRef.current !== sid) return false; // session switched mid-flight
+    page.events.forEach(applyEvent);
+    offsetRef.current = page.offset;
+    setBusy(page.running);
+    return page.running;
+  }
+
+  function startPolling(sid: string) {
+    if (pollingRef.current) return;
+    pollingRef.current = true;
+    let drains = 0; // keep polling a couple times after running flips false
+    const tick = async () => {
+      if (!pollingRef.current || pollSidRef.current !== sid) return;
+      let running = true;
+      try {
+        running = await pollOnce(sid);
+      } catch {
+        /* transient network error — keep polling */
+      }
+      if (!running) {
+        drains += 1;
+        if (drains > 2) {
+          stopPolling();
+          refreshSessions();
+          return;
+        }
+      } else {
+        drains = 0;
+      }
+      pollTimerRef.current = window.setTimeout(tick, POLL_MS);
+    };
+    tick();
+  }
+
   async function openSession(id: string) {
-    if (busy) return;
+    stopPolling();
     setSessionId(id);
     setUrlSid(id);
-    const rec = await getSession(id);
-    if (!rec) {
-      setTurns([]);
-      return;
-    }
-    setTurns(
-      rec.turns.map((t) => ({
-        user: t.user,
-        images: ((t as { images?: string[] }).images || []).map(
-          (p) => "/api/file?path=" + encodeURIComponent(p) + "&raw=1",
-        ),
-        events: t.events || [],
-        final: t.final,
-        stats: t.stats,
-        streaming: false,
-      })),
-    );
+    pollSidRef.current = id;
+    offsetRef.current = 0;
+    setTurns([]);
     refreshSessions();
+    // Prefer the append-only event log (live == reload, one path). But sessions
+    // created before the event-log refactor — or any whose log is absent — only
+    // have <id>.json; fall back to rendering its settled turns[] so old sessions
+    // aren't blank. If the log has content (or the turn is running), the poller
+    // owns the render.
+    const page = await fetchEvents(id, 0);
+    if (pollSidRef.current !== id) return; // switched away mid-fetch
+    if (page.events.length === 0 && !page.running) {
+      const rec = await getSession(id);
+      if (pollSidRef.current !== id) return;
+      if (rec && Array.isArray(rec.turns) && rec.turns.length > 0) {
+        setTurns(
+          rec.turns.map((t) => ({
+            user: t.user,
+            images: ((t as { images?: string[] }).images || []).map(
+              (p) => "/api/file?path=" + encodeURIComponent(p) + "&raw=1",
+            ),
+            events: t.events || [],
+            final: t.final,
+            stats: t.stats,
+            streaming: false,
+          })),
+        );
+      }
+      return; // nothing live to poll
+    }
+    // Apply what we just fetched, then keep polling from the new offset.
+    page.events.forEach(applyEvent);
+    offsetRef.current = page.offset;
+    setBusy(page.running);
+    if (page.running) startPolling(id);
   }
 
   function newChat() {
     if (busy) return;
+    stopPolling();
+    pollSidRef.current = null;
+    offsetRef.current = 0;
     setSessionId(null);
     setTurns([]);
     setUrlSid(null);
@@ -104,73 +251,29 @@ export default function ChatPage() {
 
   async function send(text: string, images: string[] = []) {
     setBusy(true);
-    // optimistic: append the user's turn with an empty streaming assistant slot
-    setTurns((prev) => [
-      ...prev,
-      { user: text, images, events: [], final: "", stats: null, streaming: true },
-    ]);
-    const ac = new AbortController();
-    abortRef.current = ac;
-    try {
-      await streamChat(
-        sessionId,
-        text,
-        (ev) => {
-          if (ev.type === "session") {
-            setSessionId(ev.session_id);
-            setUrlSid(ev.session_id);
-          } else if (ev.type === "tool_call" || ev.type === "tool_result" || ev.type === "compaction") {
-            setTurns((prev) => {
-              const next = [...prev];
-              const last = { ...next[next.length - 1] };
-              last.events = [...last.events, ev as ToolEvent];
-              next[next.length - 1] = last;
-              return next;
-            });
-          } else if (ev.type === "final") {
-            setTurns((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = {
-                ...next[next.length - 1],
-                final: ev.text,
-                stats: { turns: ev.turns, tool_calls: ev.tool_calls, peak_tokens: ev.peak_tokens, timings: ev.timings },
-                streaming: false,
-              };
-              return next;
-            });
-          } else if (ev.type === "error") {
-            setTurns((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = {
-                ...next[next.length - 1],
-                final: "[错误] " + ev.text,
-                streaming: false,
-                error: true,
-              };
-              return next;
-            });
-          }
-        },
-        ac.signal,
-        images,
-      );
-    } catch (e) {
-      setTurns((prev) => {
-        const next = [...prev];
-        const last = next[next.length - 1];
-        if (last && last.streaming) {
-          next[next.length - 1] = { ...last, final: "[请求失败] " + e, streaming: false, error: true };
-        }
-        return next;
-      });
+    const res = await startChat(sessionId, text, images);
+    if (!res.started) {
+      setBusy(false);
+      return; // a turn is already running for this session
     }
-    abortRef.current = null;
-    setBusy(false);
-    refreshSessions();
+    const sid = res.session_id;
+    if (sid !== sessionId) {
+      setSessionId(sid);
+      setUrlSid(sid);
+    }
+    // A brand-new session starts from offset 0; an existing one continues from the
+    // current offset. The poll's turn_start event creates the turn (live==reload).
+    if (pollSidRef.current !== sid) {
+      pollSidRef.current = sid;
+      offsetRef.current = 0;
+      setTurns([]);
+    }
+    startPolling(sid);
   }
 
-  function stop() {
-    abortRef.current?.abort();
+  async function stop() {
+    if (sessionId) await stopChat(sessionId);
+    // keep polling so the stopped/turn_end lines render and busy clears
   }
 
   return (
@@ -212,7 +315,7 @@ export default function ChatPage() {
                 </div>
                 {/* assistant */}
                 <div>
-                  <ToolSteps events={t.events} />
+                  <ToolSteps events={t.events} liveOutput={t.streaming ? t.liveOutput : ""} />
                   {t.streaming && !t.final && (
                     <div className="text-sm text-term-muted animate-pulse">思考中…</div>
                   )}

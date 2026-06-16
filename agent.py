@@ -20,6 +20,7 @@ count); a cheap local estimate is only a fallback before the first request.
 """
 import json
 import os
+import threading
 
 import httpx
 from openai import OpenAI
@@ -36,7 +37,10 @@ from config import (
 )
 from prompts import build_system_prompt
 from skills import get_roster as get_skill_roster
-from tools import dispatch, get_roster, get_schemas, get_tool_names, has_tool
+from tools import (
+    dispatch, dispatch_stream, get_roster, get_schemas, get_tool_names,
+    has_stream, has_tool,
+)
 
 
 def _make_client(api_key: str, base_url: str) -> OpenAI:
@@ -68,6 +72,11 @@ def set_backend(name: str) -> dict:
     config.TOOL_CALL_MODE = r["tool_call_mode"]
     config.BACKEND = r["backend"]
     os.environ["AGENT_BACKEND"] = r["backend"]   # so any spawned subprocess agrees
+    # Refresh the LLM env contract skills read (config set these at import time;
+    # a runtime backend switch must update them so a labeling skill talks to the
+    # now-active endpoint, not the one present at startup).
+    os.environ["MANO_LLM_URL"] = r["base_url"]
+    os.environ["MANO_LLM_MODEL"] = r["model"]
     client = _make_client(API_KEY, r["base_url"])
     return r
 
@@ -201,6 +210,40 @@ def _execute_tool_call(tc, recent_calls: list) -> tuple[str, bool]:
         return f"Error: tool execution failed: {e}", True
 
 
+def _execute_tool_call_stream(tc, recent_calls: list, cancel=None):
+    """Streaming variant of _execute_tool_call for stream-capable tools (shell).
+
+    Runs the SAME guards (existence, JSON parse, repeat detection) as the
+    non-streaming path, then drives dispatch_stream, yielding ("progress", text)
+    tuples and finally ("result", text). Guard failures yield a single
+    ("result", message). `cancel` is threaded into the tool so a long command can
+    be killed mid-run."""
+    tool_name = tc.function.name
+    raw_args = tc.function.arguments
+
+    if not has_tool(tool_name):
+        yield ("result", f"Error: tool '{tool_name}' does not exist. Available: {get_tool_names()}")
+        return
+    try:
+        tool_args = json.loads(raw_args) if raw_args else {}
+    except json.JSONDecodeError:
+        yield ("result", f"Error: malformed argument JSON: {raw_args[:200]}")
+        return
+
+    call_sig = f"{tool_name}:{json.dumps(tool_args, sort_keys=True, ensure_ascii=False)}"
+    if recent_calls.count(call_sig) >= MAX_REPEAT_CALLS:
+        yield ("result", f"Error: same operation repeated {MAX_REPEAT_CALLS} times, try another approach.")
+        return
+    recent_calls.append(call_sig)
+    if len(recent_calls) > 10:
+        recent_calls.pop(0)
+    try:
+        for item in dispatch_stream(tool_name, tool_args, cancel):
+            yield item
+    except Exception as e:  # noqa: BLE001
+        yield ("result", f"Error: tool execution failed: {e}")
+
+
 # ========== conversation ==========
 
 class Conversation:
@@ -273,11 +316,12 @@ class Conversation:
             ),
         }
 
-    def send(self, user_input: str, images: list | None = None):
+    def send(self, user_input: str, images: list | None = None, cancel=None):
         """Run one user turn. Generator yielding event dicts:
 
-          {"type": "tool_call",   "tool", "args", "turn"}
-          {"type": "tool_result", "tool", "result", "turn"}
+          {"type": "tool_call",     "tool", "args", "turn"}
+          {"type": "tool_progress", "tool", "chunk", "turn"}   # streaming tools (shell)
+          {"type": "tool_result",   "tool", "result", "turn"}
           {"type": "compaction",  "tokens"}
           {"type": "final",       "text", "turns", "tool_calls", "peak_tokens"}
           {"type": "error",       "text"}
@@ -287,7 +331,15 @@ class Conversation:
 
         The final assistant answer is appended to history before "final" is
         yielded, making follow-up turns coherent.
+
+        `cancel` (optional threading.Event) lets a caller abort a long turn: it's
+        checked between turns and before each tool call, and threaded into the
+        shell stream so an in-flight command is killed promptly. CLI/REPL pass
+        nothing -> a no-op Event, zero behaviour change.
         """
+        if cancel is None:
+            cancel = threading.Event()   # never set -> no-op
+
         # Pick up any skills enabled in the marketplace since this turn's history
         # was last built (additive only — see _sync_skills).
         self._sync_skills()
@@ -309,6 +361,12 @@ class Conversation:
         current_tokens = estimate_tokens(self.messages)
 
         while True:
+            if cancel.is_set():
+                text = "[system] Stopped by user."
+                self.messages.append({"role": "assistant", "content": text})
+                yield {"type": "error", "text": "stopped by user"}
+                return
+
             if turn_count >= MAX_TURNS:
                 text = "[system] Max turn limit reached, stopping."
                 self.messages.append({"role": "assistant", "content": text})
@@ -368,7 +426,24 @@ class Conversation:
                 yield {"type": "tool_call", "tool": tc.function.name,
                        "args": tc.function.arguments, "turn": turn_count}
 
-                result, _parse_ok = _execute_tool_call(tc, recent_calls)
+                if cancel.is_set():
+                    result = "[stopped by user] tool was not run."
+                elif has_stream(tc.function.name):
+                    # Streaming tool (shell): drive the stream handler, surfacing
+                    # incremental output as tool_progress (UI only — never added to
+                    # messages). The final string becomes the one tool message, so
+                    # the model sees exactly what a non-streaming run would return.
+                    result = None
+                    for chunk in _execute_tool_call_stream(tc, recent_calls, cancel):
+                        if chunk[0] == "progress":
+                            yield {"type": "tool_progress", "tool": tc.function.name,
+                                   "chunk": chunk[1], "turn": turn_count}
+                        else:  # ("result", text)
+                            result = chunk[1]
+                    if result is None:
+                        result = "(no output)"
+                else:
+                    result, _parse_ok = _execute_tool_call(tc, recent_calls)
 
                 # view_image returns a sentinel dict: build a tool message whose
                 # content carries an image_url block so the model actually SEES

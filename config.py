@@ -85,6 +85,18 @@ MODEL = os.environ.get("AGENT_MODEL") or _preset["model"]
 # system prompt + regex-parsed tool calls.
 TOOL_CALL_MODE = os.environ.get("TOOL_CALL_MODE") or _preset["tool_call_mode"]
 
+# LLM access exposed to SKILL SCRIPTS as an env contract (MANO_LLM_*). A skill that
+# needs the model itself — e.g. a batch labeling skill that classifies thousands of
+# docs — must NOT import agent.client (that would couple a user-level black-box to
+# framework internals). Instead the framework publishes the CURRENT backend's
+# OpenAI-compatible endpoint here; the skill script reads these env vars and builds
+# its own OpenAI client (same loose-coupling pattern as wind/kronos reading
+# WIND_MODE/QUANT_MODE). tools/shell_tool.py copies os.environ into the subprocess,
+# so these propagate automatically. setdefault so a CLI/env override still wins.
+os.environ.setdefault("MANO_LLM_URL", BASE_URL)
+os.environ.setdefault("MANO_LLM_MODEL", MODEL)
+os.environ.setdefault("MANO_LLM_KEY", API_KEY)
+
 
 def resolve_backend(name: str | None) -> dict:
     """Resolve a backend preset by name, honoring env overrides.

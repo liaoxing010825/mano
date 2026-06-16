@@ -5,9 +5,11 @@ then add one import line below. The agent loop needs no changes.
 """
 from tools.registry import (  # noqa: F401
     dispatch,
+    dispatch_stream,
     get_roster,
     get_schemas,
     get_tool_names,
+    has_stream,
     has_tool,
     register_tool,
 )
@@ -19,9 +21,11 @@ from tools import view_image  # noqa: F401, E402
 
 __all__ = [
     "dispatch",
+    "dispatch_stream",
     "get_roster",
     "get_schemas",
     "get_tool_names",
+    "has_stream",
     "has_tool",
     "register_tool",
 ]

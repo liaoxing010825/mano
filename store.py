@@ -23,6 +23,7 @@ Writes are atomic (tmp file + rename) so a crash mid-write can't corrupt a file.
 import datetime
 import json
 import os
+import re
 import threading
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -45,12 +46,27 @@ def _ensure_dir() -> None:
     os.makedirs(SESSIONS_DIR, exist_ok=True)
 
 
+# Session ids we MINT are uuid4 hex[:12] (12 lowercase hex chars). Anything a
+# client supplies as a session id is matched against this before it ever reaches
+# the filesystem, so a crafted id (../, absolute path, separators) can't escape
+# SESSIONS_DIR via session_path / eventlog.events_path. Be a little lenient on
+# length to tolerate future id schemes, but forbid path metacharacters entirely.
+_VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def is_valid_session_id(session_id: str) -> bool:
+    """True if session_id is safe to interpolate into a filename (no traversal)."""
+    return bool(session_id) and bool(_VALID_ID.match(session_id))
+
+
 def session_path(session_id: str) -> str:
     return os.path.join(SESSIONS_DIR, f"{session_id}.json")
 
 
 def delete_session(session_id: str) -> bool:
     """Delete a session's file. Returns True if it existed and was removed."""
+    if not is_valid_session_id(session_id):
+        return False
     path = session_path(session_id)
     with _IO_LOCK:
         if os.path.isfile(path):
@@ -61,6 +77,8 @@ def delete_session(session_id: str) -> bool:
 
 def load_session(session_id: str) -> dict | None:
     """Return the full session dict, or None if it doesn't exist / is unreadable."""
+    if not is_valid_session_id(session_id):
+        return None
     path = session_path(session_id)
     if not os.path.isfile(path):
         return None

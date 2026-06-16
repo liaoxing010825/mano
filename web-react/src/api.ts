@@ -65,6 +65,25 @@ export type ChatEvent =
   | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null }
   | { type: "error"; text: string };
 
+// Events appended to a session's log, polled from GET /api/session/events.
+// turn_start opens a turn; tool_progress is live shell stdout (UI only); turn_end
+// settles it. The rest match the persisted ToolEvent shapes.
+export type LogEvent =
+  | { type: "turn_start"; user: string; images?: string[]; seq?: number }
+  | { type: "tool_call"; tool: string; args: string; turn: number; seq?: number }
+  | { type: "tool_progress"; tool: string; chunk: string; turn: number; seq?: number }
+  | { type: "tool_result"; tool: string; result: string; turn: number; image?: string; seq?: number }
+  | { type: "compaction"; tokens: number; seq?: number }
+  | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null; seq?: number }
+  | { type: "error"; text: string; seq?: number }
+  | { type: "turn_end"; status: "ok" | "error" | "stopped"; seq?: number };
+
+export interface EventsPage {
+  events: LogEvent[];
+  offset: number;
+  running: boolean;
+}
+
 export async function listSessions(): Promise<SessionSummary[]> {
   const r = await fetch("/api/sessions");
   return r.json();
@@ -158,45 +177,40 @@ export function prewarmVoice(): void {
 }
 
 /**
- * Stream a chat turn. Calls onEvent for each parsed SSE event.
- * Returns when the stream ends ([DONE]). Pass an AbortSignal to stop.
+ * Start a chat turn in the BACKGROUND. Returns immediately; the turn runs
+ * server-side and appends events to the session log, which the caller polls via
+ * fetchEvents(). `started:false` (reason "busy") means a turn is already running.
  */
-export async function streamChat(
+export async function startChat(
   sessionId: string | null,
   message: string,
-  onEvent: (ev: ChatEvent) => void,
-  signal?: AbortSignal,
   images?: string[],
-): Promise<void> {
-  const resp = await fetch("/api/chat", {
+): Promise<{ session_id: string; started: boolean; reason?: string }> {
+  const r = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId, message, images: images || [] }),
-    signal,
   });
-  const reader = resp.body!.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  let done = false;
-  while (!done) {
-    const { done: rd, value } = await reader.read();
-    if (rd) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split("\n\n");
-    buf = parts.pop() || "";
-    for (const part of parts) {
-      const line = part.replace(/^data: /, "");
-      if (line === "[DONE]") {
-        done = true;
-        break;
-      }
-      try {
-        onEvent(JSON.parse(line) as ChatEvent);
-      } catch {
-        /* ignore malformed */
-      }
-    }
-  }
+  return r.json();
+}
+
+/** Poll a session's event log from `offset` bytes; returns new events + offset +
+ *  whether the turn is still running. Reload = call with offset 0. */
+export async function fetchEvents(sessionId: string, offset: number): Promise<EventsPage> {
+  const r = await fetch(
+    `/api/session/events?session=${encodeURIComponent(sessionId)}&offset=${offset}`,
+  );
+  return r.json();
+}
+
+/** Cancel a running background turn (kills any shell subprocess tree). */
+export async function stopChat(sessionId: string): Promise<{ ok: boolean; stopping: boolean }> {
+  const r = await fetch("/api/session/stop", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  return r.json();
 }
 
 // ---- onboarding / long-term memory (first-run) ----

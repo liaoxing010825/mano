@@ -17,11 +17,17 @@ from typing import Callable
 _REGISTRY: dict[str, dict] = {}
 
 
-def register_tool(name: str, summary: str, description: str, parameters: dict) -> Callable:
+def register_tool(name: str, summary: str, description: str, parameters: dict,
+                  stream: Callable | None = None) -> Callable:
     """Decorator that registers a function as a tool.
 
     The decorated function has signature (args: dict) -> str; its return value
     is the tool_result text handed back to the model.
+
+    `stream` (optional) is a generator `(args, cancel) -> yields (kind, *payload)`
+    that a tool may provide to emit incremental output while running. Tools that
+    set it can be driven via dispatch_stream(); tools that don't are unchanged
+    (dispatch() keeps its -> str contract). Only the shell tool opts in.
     """
     def decorator(fn: Callable[[dict], str]) -> Callable[[dict], str]:
         if name in _REGISTRY:
@@ -37,6 +43,7 @@ def register_tool(name: str, summary: str, description: str, parameters: dict) -
                 },
             },
             "handler": fn,
+            "stream": stream,
         }
         return fn
     return decorator
@@ -67,3 +74,17 @@ def has_tool(name: str) -> bool:
 def dispatch(name: str, args: dict) -> str:
     """Run a tool and return its result text. Caller validates name existence."""
     return _REGISTRY[name]["handler"](args)
+
+
+def has_stream(name: str) -> bool:
+    """True if the tool provides a streaming handler (dispatch_stream-capable)."""
+    return bool(_REGISTRY.get(name, {}).get("stream"))
+
+
+def dispatch_stream(name: str, args: dict, cancel=None):
+    """Drive a tool's streaming handler. Generator yielding (kind, *payload):
+      ("progress", text)  — incremental output (UI only)
+      ("result", text)    — the final result string (model-facing, like dispatch)
+    Caller must have checked has_stream(name). `cancel` is an optional
+    threading.Event the handler may observe to abort early."""
+    return _REGISTRY[name]["stream"](args, cancel)
