@@ -390,7 +390,7 @@ function EmptyState({ onPick }: { onPick: (q: string) => void }) {
   let step = 0;
   const delay = () => ({ animationDelay: `${step++ * 80}ms` });
   return (
-    <div className="font-mono mt-[14vh] mb-8">
+    <div className="font-mono mt-[4vh] mb-8">
       <div className="boot-line text-[11px] text-term-faint tracking-widest mb-3" style={delay()}>
         MANO·ALTO · 端侧私人助手
       </div>
