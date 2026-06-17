@@ -277,6 +277,11 @@ class Conversation:
         # when the user enables more mid-session (disables are NOT removed — a skill
         # already injected stays usable for this conversation).
         self._injected_skills: set = self._skills_in_prompt()
+        # Cumulative completion tokens across ALL model responses in this
+        # Conversation's lifetime. Surfaced in the "final" event so per-turn
+        # callers (e.g. the shell benchmark) can compare retrieval/codegen cases
+        # by output cost in addition to peak prompt tokens.
+        self.completion_total = 0
 
     def _skills_in_prompt(self) -> set:
         """Which registered skills are named in the current system prompt.
@@ -323,7 +328,7 @@ class Conversation:
           {"type": "tool_progress", "tool", "chunk", "turn"}   # streaming tools (shell)
           {"type": "tool_result",   "tool", "result", "turn"}
           {"type": "compaction",  "tokens"}
-          {"type": "final",       "text", "turns", "tool_calls", "peak_tokens"}
+          {"type": "final",       "text", "turns", "tool_calls", "peak_tokens", "completion_total"}
           {"type": "error",       "text"}
 
         `images` (optional) is a list of local image paths the user attached; they
@@ -395,6 +400,7 @@ class Conversation:
                 self.messages.append({"role": "assistant", "content": final})
                 yield {"type": "final", "text": final, "turns": turn_count,
                        "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
+                       "completion_total": self.completion_total,
                        "timings": self.last_timings}
                 return
 
@@ -418,6 +424,8 @@ class Conversation:
             if response.usage and response.usage.prompt_tokens:
                 current_tokens = response.usage.prompt_tokens
                 self.peak_tokens = max(self.peak_tokens, current_tokens)
+            if response.usage and getattr(response.usage, "completion_tokens", None):
+                self.completion_total += response.usage.completion_tokens
 
             # Capture per-call speed if the backend reports it (on-device stick
             # adds a non-standard `timings` field: prefill_tps / decode_tps /
@@ -439,6 +447,7 @@ class Conversation:
                 self.messages.append({"role": "assistant", "content": final})
                 yield {"type": "final", "text": final, "turns": turn_count,
                        "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
+                       "completion_total": self.completion_total,
                        "timings": self.last_timings}
                 return
 
