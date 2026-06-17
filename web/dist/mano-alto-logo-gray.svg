@@ -1,0 +1,40 @@
+<svg viewBox="0 0 500 500" width="500" height="500" xmlns="http://www.w3.org/2000/svg">
+
+  <!-- Background: match page bg (#0a0c0f) -->
+  <rect x="0" y="0" width="500" height="500" fill="#0a0c0f"/>
+
+  <!-- M group: scaled 1.5x, vertically centered -->
+  <g transform="translate(230, 250) scale(1.5) translate(-230, -230)">
+
+    <!-- M letter — symmetric -->
+    <path d="
+      M118,130
+      L118,330
+      L175,330
+      L175,215
+      L245,310
+      L315,215
+      L315,330
+      L372,330
+      L372,130
+      L312,130
+      L245,190
+      L205,130
+      Z"
+      fill="#888888" stroke="#888888" stroke-width="1" stroke-linejoin="round"/>
+
+    <!-- Sound wave bars -->
+    <rect x="82"  y="203" width="8" height="20" rx="4" fill="#888888"/>
+    <rect x="94"  y="193" width="8" height="40" rx="4" fill="#888888"/>
+    <rect x="106" y="183" width="8" height="60" rx="4" fill="#888888"/>
+    <rect x="118" y="175" width="8" height="80" rx="4" fill="#0a0c0f"/>
+    <rect x="130" y="183" width="8" height="60" rx="4" fill="#0a0c0f"/>
+    <rect x="142" y="193" width="8" height="40" rx="4" fill="#0a0c0f"/>
+    <rect x="154" y="203" width="8" height="20" rx="4" fill="#0a0c0f"/>
+
+    <!-- Chip bar -->
+    <rect x="384" y="130" width="10" height="200" rx="3" fill="#888888"/>
+
+  </g>
+
+</svg>
