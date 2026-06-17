@@ -277,6 +277,11 @@ class Conversation:
         # when the user enables more mid-session (disables are NOT removed — a skill
         # already injected stays usable for this conversation).
         self._injected_skills: set = self._skills_in_prompt()
+        # Cumulative completion tokens across ALL model responses in this
+        # Conversation's lifetime. Surfaced in the "final" event so per-turn
+        # callers (e.g. the shell benchmark) can compare retrieval/codegen cases
+        # by output cost in addition to peak prompt tokens.
+        self.completion_total = 0
 
     def _skills_in_prompt(self) -> set:
         """Which registered skills are named in the current system prompt.
@@ -323,7 +328,7 @@ class Conversation:
           {"type": "tool_progress", "tool", "chunk", "turn"}   # streaming tools (shell)
           {"type": "tool_result",   "tool", "result", "turn"}
           {"type": "compaction",  "tokens"}
-          {"type": "final",       "text", "turns", "tool_calls", "peak_tokens"}
+          {"type": "final",       "text", "turns", "tool_calls", "peak_tokens", "completion_total"}
           {"type": "error",       "text"}
 
         `images` (optional) is a list of local image paths the user attached; they
@@ -385,10 +390,34 @@ class Conversation:
                 return
 
             if turn_count >= MAX_TURNS:
-                text = "[system] Max turn limit reached, stopping."
-                self.messages.append({"role": "assistant", "content": text})
-                yield {"type": "final", "text": text, "turns": turn_count,
+                # Tool budget exhausted. Rather than bailing with an error, make
+                # one last call with tools disabled so the model must synthesize a
+                # best-effort answer from everything gathered over the prior turns
+                # (possibly incomplete — the nudge tells it to say so).
+                self.messages.append({
+                    "role": "user",
+                    "content": ("[system] Tool-call budget reached — no more tools "
+                                "available. Give your best answer now using what "
+                                "you've already gathered; note anything left "
+                                "incomplete."),
+                })
+                try:
+                    response = client.chat.completions.create(
+                        model=MODEL,
+                        messages=self.messages,
+                        tool_choice="none",
+                    )
+                    final = response.choices[0].message.content or ""
+                    if response.usage and response.usage.prompt_tokens:
+                        self.peak_tokens = max(self.peak_tokens,
+                                               response.usage.prompt_tokens)
+                except Exception as e:  # noqa: BLE001
+                    final = ("[system] Max turn limit reached, and the wrap-up "
+                             f"answer could not be generated: {e}")
+                self.messages.append({"role": "assistant", "content": final})
+                yield {"type": "final", "text": final, "turns": turn_count,
                        "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
+                       "completion_total": self.completion_total,
                        "timings": self.last_timings}
                 return
 
@@ -412,6 +441,8 @@ class Conversation:
             if response.usage and response.usage.prompt_tokens:
                 current_tokens = response.usage.prompt_tokens
                 self.peak_tokens = max(self.peak_tokens, current_tokens)
+            if response.usage and getattr(response.usage, "completion_tokens", None):
+                self.completion_total += response.usage.completion_tokens
 
             # Capture per-call speed if the backend reports it (on-device stick
             # adds a non-standard `timings` field: prefill_tps / decode_tps /
@@ -433,6 +464,7 @@ class Conversation:
                 self.messages.append({"role": "assistant", "content": final})
                 yield {"type": "final", "text": final, "turns": turn_count,
                        "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
+                       "completion_total": self.completion_total,
                        "timings": self.last_timings}
                 return
 

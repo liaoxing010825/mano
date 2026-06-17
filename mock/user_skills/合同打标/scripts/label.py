@@ -153,6 +153,36 @@ def _usage_tokens(resp, prompt_text, reply_text):
     return pt, ct, pt + ct, True
 
 
+# Whether the backend accepts enable_thinking=False. None=unknown (try it), then
+# cached True/False after the first call so we don't keep sending a rejected param.
+_THINKING_OFF_OK = None
+
+
+def _label_once(client, model, base, text):
+    """One labeling call with thinking DISABLED. qwen3.6 is a reasoning model: left
+    on, it emits a long chain-of-thought before the JSON — counted in completion
+    tokens and decode time (measured ~2175 completion tokens for a ~60-token JSON,
+    i.e. ~100x waste). enable_thinking=False cuts that to ~tens of tokens. The
+    param rides in extra_body (OpenAI-compatible); if a backend rejects it we fall
+    back to a plain call and remember not to send it again."""
+    global _THINKING_OFF_OK
+    messages = base + [{"role": "user", "content": text}]
+    if _THINKING_OFF_OK is not False:
+        try:
+            resp = client.chat.completions.create(
+                model=model, messages=messages, temperature=0,
+                extra_body={"enable_thinking": False},
+            )
+            _THINKING_OFF_OK = True
+            return resp
+        except Exception:  # noqa: BLE001 - backend may not support it; fall back once
+            if _THINKING_OFF_OK is None:
+                _THINKING_OFF_OK = False
+            else:
+                raise
+    return client.chat.completions.create(model=model, messages=messages, temperature=0)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Batch-label documents in a folder.")
     ap.add_argument("cmd", choices=["run", "schemas"])
@@ -211,11 +241,7 @@ def main():
             print(f"[{i}/{len(todo)}] {name} … ({len(text)} chars) labeling", flush=True)
             t_doc = _time.monotonic()
             try:
-                resp = client.chat.completions.create(
-                    model=model,
-                    messages=BASE + [{"role": "user", "content": text}],
-                    temperature=0,
-                )
+                resp = _label_once(client, model, BASE, text)
                 raw = resp.choices[0].message.content or ""
             except Exception as e:  # noqa: BLE001 - one bad call shouldn't kill the run
                 print(f"      ✗ API error: {e}", flush=True)
