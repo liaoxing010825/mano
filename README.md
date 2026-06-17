@@ -1,4 +1,4 @@
-# mano-alto
+# <img src="docs/mano-alto-logo-gray.svg" width="40" height="40" alt="logo" style="vertical-align: middle; margin-right: 8px;"> mano-alto
 
 一个**文件驱动**的轻量金融研究 Agent，**产品形态是端侧单机**——跑在后摩算力棒上，
 本地模型 + 本地数据，**数据不出设备**。用户用自然语言提问（如"准备茅台、五粮液、洋河的晨会要点"），
