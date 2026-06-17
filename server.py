@@ -33,6 +33,13 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
 WEB_DIST = os.path.join(WEB_DIR, "dist")   # built React app (preferred when present)
 PORT = int(os.environ.get("PORT", "8800"))
+# Bind address. Default 127.0.0.1 (localhost-only — the safe default, and the
+# basis for the global-read /api/file rationale). Set HOST=0.0.0.0 to also accept
+# connections from OTHER machines on the LAN (same WiFi) — then browse to
+# http://<this-machine-LAN-IP>:PORT from the other device. Only do this on a
+# trusted network: the agent can read any local file and run shell commands, so an
+# exposed server hands those capabilities to anyone who can reach the port.
+HOST = os.environ.get("HOST", "127.0.0.1")
 
 # Web-attached images land here (under data/, so /api/file can serve them back to
 # the UI and view_image can read them). Returned as paths relative to data/.
@@ -855,11 +862,16 @@ def main():
     config.apply_cli_overrides(wind=args.wind, quant=args.quant)
     r = set_backend(args.backend or config.BACKEND)
 
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Agent web UI on http://127.0.0.1:{PORT}  "
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    _shown = "127.0.0.1" if HOST in ("127.0.0.1", "localhost") else HOST
+    print(f"Agent web UI on http://{_shown}:{PORT}  "
           f"(backend={r['backend']} model={r['model']}, "
           f"WIND_MODE={config.WIND_MODE}, QUANT_MODE={config.QUANT_MODE}, "
           f"sessions -> {store.SESSIONS_DIR})")
+    if HOST == "0.0.0.0":
+        print(f"  LAN access: from another device on the same WiFi, open "
+              f"http://<this-machine-IP>:{PORT}  (⚠️ trusted networks only — the "
+              f"agent can read local files & run shell).")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
