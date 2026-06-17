@@ -33,6 +33,7 @@ from config import (
     MAX_CONTEXT_TOKENS,
     MAX_REPEAT_CALLS,
     MAX_TURNS,
+    MICRO_KEEP_RECENT_RESULTS,
     MODEL,
 )
 from prompts import build_system_prompt
@@ -110,6 +111,56 @@ def estimate_tokens(messages: list) -> int:
 
 
 # ========== compaction ==========
+
+# Placeholder swapped in for a cleared tool result. Mirrors Claude Code's
+# microCompact "[Old tool result content cleared]" — keeps the message (so the
+# assistant(tool_calls) → tool pairing stays valid) but drops its bulky content.
+_CLEARED_TOOL_RESULT = ("[earlier tool result cleared to save context — "
+                        "the data is saved on disk; re-read it with shell if needed]")
+
+
+def micro_compact(messages: list) -> tuple[list, bool]:
+    """Cheap, near-lossless first line of defense (mirrors Claude Code microCompact).
+
+    The bulk of context is tool OUTPUT (file contents, shell dumps, image base64),
+    not the conversation. So instead of collapsing the middle of the history into a
+    one-line summary (which loses the user's requests and what was done — the cause
+    of post-compaction amnesia), we ONLY clear the content of OLD tool results:
+
+      - system / user / assistant messages are kept verbatim — including the
+        assistant tool_calls, which carry the COMMANDS and ARGUMENTS (e.g. the zip
+        path, the password, the unzip command). These are small and the highest-
+        value context, so they must never be dropped.
+      - the most recent MICRO_KEEP_RECENT_RESULTS tool results are kept verbatim
+        (the working set the model is actively reasoning over).
+      - older tool results have their content replaced by a placeholder; the data
+        they held is on disk and can be re-read with shell.
+
+    No model call. Returns (new_messages, changed). `changed` is False when there
+    was nothing old enough to clear, so the caller knows to fall back to compact().
+    """
+    from images import strip_images
+
+    tool_idxs = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    if len(tool_idxs) <= MICRO_KEEP_RECENT_RESULTS:
+        return messages, False
+    keep_recent = set(tool_idxs[-MICRO_KEEP_RECENT_RESULTS:])
+
+    out = []
+    changed = False
+    for i, m in enumerate(messages):
+        if (m.get("role") == "tool" and i not in keep_recent
+                and m.get("content") != _CLEARED_TOOL_RESULT):
+            out.append({**m, "content": _CLEARED_TOOL_RESULT})
+            changed = True
+        elif i in keep_recent:
+            # Kept verbatim, but drop any base64 image payload — an image is
+            # one-shot; no need to keep re-sending its bytes every turn.
+            out.append({**m, "content": strip_images(m.get("content"))})
+        else:
+            out.append(m)
+    return out, changed
+
 
 def _align_to_assistant_boundary(recent: list) -> list:
     """Drop orphan tool messages at the front of `recent`.
@@ -422,8 +473,16 @@ class Conversation:
                 return
 
             if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
-                self.messages = compact(self.messages)
-                current_tokens = estimate_tokens(self.messages)
+                # First try micro-compaction: clear OLD tool results only, keeping
+                # the conversation (and tool-call commands) intact. Cheap and near-
+                # lossless. Only if that doesn't bring us back under the water line
+                # do we fall back to the lossy full compact().
+                self.messages, micro_changed = micro_compact(self.messages)
+                if micro_changed:
+                    current_tokens = estimate_tokens(self.messages)
+                if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
+                    self.messages = compact(self.messages)
+                    current_tokens = estimate_tokens(self.messages)
                 yield {"type": "compaction", "tokens": current_tokens}
 
             try:
