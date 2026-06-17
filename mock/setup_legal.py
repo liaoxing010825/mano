@@ -275,6 +275,24 @@ def _pack_encrypted_zip():
     return ENC_ZIP
 
 
+def _install_labeling_skill():
+    """Install the 合同打标 skill into the user skills dir (~/.mano-alto/skills/),
+    so it shows as a USER skill in the marketplace (bring-your-own demo). The
+    source of truth is the repo backup mock/user_skills/合同打标/ (user skills live
+    outside git and would otherwise be lost); we copy it in idempotently."""
+    import shutil
+    src = os.path.join(BASE_DIR, "mock", "user_skills", "合同打标")
+    dst = os.path.join(os.path.expanduser("~"), ".mano-alto", "skills", "合同打标")
+    if not os.path.isdir(src):
+        print(f"  (skill backup not found at {src}, skipped)")
+        return None
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    return dst
+
+
 def main():
     os.makedirs(CONTRACTS_DIR, exist_ok=True)
     truth = {}
@@ -310,9 +328,14 @@ def main():
 
     print(f"  packed -> {zip_path} (encrypted, pw in note)")
     print(f"  password note -> {note}")
+
+    skill_dst = _install_labeling_skill()
+    if skill_dst:
+        print(f"  installed user skill 合同打标 -> {skill_dst}")
+
     print(f"\nDemo ready: encrypted zip + password note under {USER_DIR} "
           f"(user's own files, Spotlight-indexable). Ground truth (internal oracle) "
-          f"at {TRUTH_PATH}.")
+          f"at {TRUTH_PATH}. The 合同打标 skill is installed as a USER skill.")
 
 
 if __name__ == "__main__":
