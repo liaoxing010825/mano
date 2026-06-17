@@ -22,14 +22,11 @@ IMAGE_RESULT_KEY = "_view_image_path"
     name="view_image",
     summary="Look at a local image file (screenshot, photo, rendered page) — OCR or describe it.",
     description=(
-        "Load a local image into your view so you can read its text (OCR) or "
-        "describe/analyze its content — both are the same capability. Pass `path` "
-        "to an image file (png/jpg/webp/...): a path RELATIVE to your workspace "
-        "for images you produced (e.g. uploads/shot.png), or an ABSOLUTE path to "
-        "read any image elsewhere on the machine (e.g. ~/Pictures/x.png). Use this "
-        "after producing an image (e.g. a screenshot) or when the user points you "
-        "at an image file. The image becomes visible to you on the next step; then "
-        "answer the user's question about it."
+        "Look at a local image and understand its content (read text / describe / "
+        "analyze). Pass `path`: relative to your workspace, or absolute to read an "
+        "image anywhere on the machine. Type is detected from content, so files "
+        "with no extension (cache files, /tmp blobs) work too — pass them as-is, "
+        "no need to rename or copy first. The image is visible on your next step."
     ),
     parameters={
         "type": "object",
