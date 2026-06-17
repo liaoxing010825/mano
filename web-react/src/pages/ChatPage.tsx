@@ -289,7 +289,7 @@ export default function ChatPage() {
 
       <div className="flex-1 flex flex-col min-w-0 relative scanlines">
         <div ref={chatRef} className="flex-1 overflow-y-auto px-5 py-0">
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-3xl mx-auto mt-0">
             {turns.length === 0 && <EmptyState onPick={send} />}
             {turns.map((t, i) => (
               <div key={i} className="mb-7">
