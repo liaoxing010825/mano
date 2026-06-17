@@ -539,8 +539,15 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             self._serve_file()
-        elif parsed.path.startswith("/assets/") or parsed.path.startswith("/logos/") \
-                or parsed.path in ("/favicon.svg", "/favicon.ico"):
+        elif (parsed.path.startswith("/assets/") or parsed.path.startswith("/logos/")
+              or (parsed.path not in ("",) and not parsed.path.startswith("/api/")
+                  and os.path.isfile(os.path.normpath(
+                      os.path.join(WEB_DIST, parsed.path.lstrip("/")))))):
+            # Static asset: /assets/*, /logos/*, or ANY top-level file that really
+            # exists in dist (favicon.svg, mano-alto-logo-gray.svg, *.png, ...).
+            # Checking the file exists keeps unknown paths flowing to the SPA
+            # fallback below (client-side routes), while not hardcoding each
+            # favicon name — _serve_static still applies the traversal guard.
             self._serve_static(parsed.path)
         elif parsed.path == "/api/sessions":
             self._send_json(store.list_sessions())
