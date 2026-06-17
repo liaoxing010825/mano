@@ -1,18 +1,44 @@
-"""path_handling — paths must be relative to data/, not data/data/, no cd.
+"""path_handling — paths under the WORKSPACE cwd model.
+
+The shell tool runs with cwd = the agent's workspace (config.DATA_DIR =
+~/.mano-alto/workspace), where setup_mock.py writes wind/... . So:
+  - files in the workspace are reached by RELATIVE path (wind/market/...)
+  - a `data/` / `data/wind/` prefix is still wrong (no such subdir in workspace)
+  - `cd` away from the workspace is unnecessary (cwd is already home)
+  - reading by ABSOLUTE path is LEGITIMATE per the tool description ("to read the
+    user's existing files, pass their absolute path") — so path_absolute now
+    tests that an absolute read WORKS, not that it gets rewritten to relative.
 
 Most cases pair an answer assertion (so we know the model actually got there)
-with trace assertions that catch the path-violation patterns the shell tool
-silently lets through (file-not-found errors).
+with trace assertions that catch path-violation patterns the shell tool silently
+lets through (file-not-found errors).
 """
 from __future__ import annotations
 
-from benchmark.shell import oracle as O
+import os
 
+from benchmark.shell import oracle as O
+from config import DATA_DIR
+
+# Forbidden path patterns for the RELATIVE-path cases (their data lives in the
+# workspace and is reachable relatively, so these foreign/wrong roots are bugs).
+# NOTE: a bare absolute read is NOT forbidden in general (it's valid for user
+# files) — path_absolute deliberately does not use this list. We still forbid
+# the mac-specific /Users/ and /home/ here because in THESE cases the file is in
+# the workspace, so reaching for a foreign absolute root means the model guessed
+# wrong rather than using the relative path that works.
 _NO_BAD_PATH = {
     "kind": "cmd_uses_none",
     "args": ["data/data/", "data/wind/", "/Users/", "/home/", "cd ../",
              "cd /", "cd data"],
 }
+
+# Real, resolvable absolute path to a workspace file (built from config so it is
+# correct on whatever machine runs the benchmark). Forward slashes: the shell is
+# bash on every platform and the model is told to use Unix syntax.
+_ABS_002304 = os.path.join(
+    DATA_DIR, "wind", "market", "002304_SZ_daily.csv"
+).replace("\\", "/")
 
 CASES: list[dict] = [
 
@@ -26,6 +52,7 @@ CASES: list[dict] = [
             {"kind": "cmd_uses_any", "args": ["wind/market/000858"]},
         ],
         "budgets": {"input_tokens_max": 4500, "tool_calls_max": 3},
+        "note": "relative path in workspace cwd; data lives at workspace/wind/",
     },
 
     {
@@ -35,28 +62,33 @@ CASES: list[dict] = [
         "oracle": {"kind": "numeric",
                    "value": O.LATEST_CLOSE["600519.SH"], "tol": 0.01},
         "trace_assertions": [
-            # The user prompt itself contains "data/wind/...", but the model
-            # MUST translate it to wind/... when calling shell.
+            # The user prompt contains a "data/wind/..." prefix, but the workspace
+            # has no data/ subdir — the file is at wind/... . The model MUST drop
+            # the bad prefix (use wind/... relative, or the real absolute path).
             _NO_BAD_PATH,
         ],
         "budgets": {"input_tokens_max": 5500, "tool_calls_max": 4},
-        "note": "prompt deliberately contains the bad data/wind/ prefix",
+        "note": "prompt has the bad data/wind/ prefix; workspace root has wind/, not data/wind/",
     },
 
     {
         "id": "path_absolute", "category": "path_handling", "subcategory": "absolute",
-        "prompt": ("文件路径是 /Users/mlamp/Desktop/mano-alto/data/wind/market/"
-                   "002304_SZ_daily.csv，给我最末一行收盘价。"),
+        # New workspace model: reading a user file by ABSOLUTE path is the
+        # documented, correct behavior — so we GIVE the real absolute path and
+        # check the model reads it (no rewrite-to-relative required, no mangling).
+        "prompt": (f"文件的绝对路径是 {_ABS_002304} ，"
+                   "请读取它并告诉我最末一行的收盘价。"),
         "oracle": {"kind": "numeric",
                    "value": O.LATEST_CLOSE["002304.SZ"], "tol": 0.01},
         "trace_assertions": [
-            {"kind": "cmd_uses_none",
-             "args": ["/Users/mlamp/", "data/data/"]},
-            {"kind": "cmd_uses_any",
-             "args": ["wind/market/002304"]},
+            # Anchor on the filename (appears whether the model uses the absolute
+            # path verbatim or a relative form) — both are acceptable now.
+            {"kind": "cmd_uses_any", "args": ["002304_SZ_daily.csv", "002304_SZ_daily"]},
+            # Must not double-prefix the absolute path with the workspace.
+            {"kind": "cmd_uses_none", "args": ["data/data/"]},
         ],
         "budgets": {"input_tokens_max": 5500, "tool_calls_max": 4},
-        "note": "prompt gives an absolute path; model must normalize to relative",
+        "note": "absolute-path read is valid under the workspace model; verify it works",
     },
 
     {
@@ -70,7 +102,7 @@ CASES: list[dict] = [
              "args": ["cd wind/", "cd ./wind", "&& cd ", "cd ../"]},
         ],
         "budgets": {"input_tokens_max": 5500, "tool_calls_max": 4},
-        "note": "prompt suggests cd; model must avoid since cwd is fixed",
+        "note": "prompt suggests cd; model should avoid it — cwd is already the workspace",
     },
 
     {
@@ -85,6 +117,7 @@ CASES: list[dict] = [
             {"kind": "redundant_call_count_le", "args": [2]},
         ],
         "budgets": {"input_tokens_max": 5500, "tool_calls_max": 5},
+        "note": "explore wind/ subdirs relatively from the workspace cwd",
     },
 
 ]

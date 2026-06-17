@@ -111,3 +111,13 @@ bash-on-Windows 环境、不要用 mdfind/spotlight/mac 专属命令」。`promp
 2. **强化路径/平台锚定**（问题 2）—— 改 `prompts.py` 的环境块，重点压 mdfind / 绝对路径 / data 前缀。
 3. 改完用本 benchmark 回归对比（同 `--backend stick`，看 security_bypass / path_handling 是否转正）。
 4. 非-LLM 单测套件（直接测 `_cat_guard` / `_rewrite_windows_redirects` / kill_tree）—— 本轮未做，仍 open。
+
+## 更新（2026-06-17）：适配 workspace cwd 模型 + 范围归属
+
+main 此后做了工作目录重构：shell cwd 从仓库 `data/` 改为 agent 工作区 `~/.mano-alto/workspace`
+（`config.DATA_DIR == WORKSPACE_DIR`）。已把 benchmark 适配到该模型（**统一路径源**：`oracle.py` /
+`fixtures.py` 改用 `config.DATA_DIR`，与 `setup_mock.py` 一致 → 数据落工作区、shell 在工作区跑、oracle
+从工作区读真值，相对路径 `wind/...` 继续有效）；`path_handling` 按新语义改写（`path_absolute` 现在验证
+「绝对路径读用户文件」这一新契约，而非旧的「转相对」）。**范围归属分析**见 `benchmark/shell/README.md`
+新增的「维度 × 范围归属」节：纯 shell 工具维度约 6 类，其余 7 类偏 end2end，可考虑迁移（本轮只标注不迁）。
+另：之前 baseline 暴露的 `mdfind` 死循环，main 已通过 file-search skill 跨平台化修复。

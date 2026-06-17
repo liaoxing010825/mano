@@ -1,4 +1,4 @@
-"""Generate edge-case fixtures for the shell benchmark under data/bench/.
+"""Generate edge-case fixtures for the shell benchmark under <workspace>/bench/.
 
 These exercise shell-tool robustness that the mock financial data can't:
 
@@ -25,11 +25,17 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sys
 
-# data/bench/ lives next to the mock wind/ tree (repo_root/data/bench).
-DATA_DIR = os.path.normpath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "data")
-)
+# bench/ lives under the workspace (config.DATA_DIR == WORKSPACE_DIR), the SAME
+# root setup_mock.py writes wind/ into and the shell tool runs in (cwd=DATA_DIR),
+# so the model's relative `bench/...` paths resolve to these files. Add the repo
+# root to sys.path so this also works when run standalone.
+_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from config import DATA_DIR  # noqa: E402
+
 BENCH_DIR = os.path.join(DATA_DIR, "bench")
 MANYFILES_DIR = os.path.join(BENCH_DIR, "manyfiles")
 

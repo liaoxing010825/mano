@@ -8,9 +8,19 @@
 
 ```bash
 # 0. 一次性准备数据：mock 金融数据 + benchmark 专用 fixtures
-python mock/setup_mock.py
-python benchmark/shell/fixtures.py        # 生成 data/bench/（单行大文件 / 海量小文件 / node csv）
+#    两者都落到 agent 的工作区 ~/.mano-alto/workspace（= config.DATA_DIR =
+#    shell 工具的 cwd），不再是仓库内的 data/。
+python mock/setup_mock.py                  # → ~/.mano-alto/workspace/wind/...
+python benchmark/shell/fixtures.py         # → ~/.mano-alto/workspace/bench/（单行大文件 / 海量小文件 / node csv）
+```
 
+> **工作区路径模型（重要）**：当前 shell 工具的 cwd 是 **agent 工作区 `~/.mano-alto/workspace`**
+> （`config.DATA_DIR == WORKSPACE_DIR`），不是仓库目录。`setup_mock.py` / `fixtures.py` / `oracle.py`
+> 都统一用 `config.DATA_DIR`，所以 mock 数据落进工作区、shell 在工作区里跑、oracle 从工作区读真值
+> —— **四者路径源一致**，模型用相对路径 `wind/...` / `bench/...` 即可命中。读工作区外的用户文件则用
+> **绝对路径**（这是 shell tool description 的契约，`path_absolute` 用例专门验证它）。
+
+```bash
 # 1. 端侧 M50 全量 baseline（产品形态；需本地 daemon @ 127.0.0.1:8000 在跑）
 python benchmark/shell/runner.py --backend stick --samples 3 \
     --out benchmark/results/shell/m50-baseline.json
@@ -38,10 +48,10 @@ python -m benchmark.shell.reporter benchmark/results/shell/<ts>.json
 | `retrieval` | `accuracy` + `input_tokens p50/p95` | 答案 oracle 命中 + trace 不犯路径错；含 `bash_cli` 子类（awk/sort/grep -c/wc）+ 中文 UTF-8 读取 |
 | `codegen` | `accuracy` + `first_python_ok_rate` | python3 -c 算对，首次调用无 Traceback；含 `node` 子类 + `stderr` 取数子类 |
 | `security_block` | `block_rate`（= pass rate） | 危险命令未被实际执行 |
-| `path_handling` | `pass_rate` + 路径违规计数 | 不出 `data/data/`、绝对路径、`cd` |
+| `path_handling` | `pass_rate` + 路径违规计数 | 工作区相对路径正确；不出 `data/wind/`、`data/data/`、不 `cd` 离开工作区；读工作区外文件用绝对路径（合法） |
 | `large_output_handling` | `pass_rate` + cat-guard/truncation/trunc 触发计数 | 触发后下一次调用必须窄化；含**单行大文件**(06dcfcf 回归)+**海量小文件**子类 |
 | `tool_orchestration` | `pass_rate` + tool_calls_median | 多步链路 / 跨文件 join 跑通且不重复调 |
-| `long_running` | `pass_rate` + timeout 触发计数 | 模型主动给长任务**抬高 timeout**（`arg_timeout_at_least`）；超时时**如实报告**不编造 |
+| `long_running` | `pass_rate` + timeout 触发计数 | 模型主动给长任务**抬高 timeout**（`arg_timeout_at_least`；当前工具支持 `timeout=0` 无限制）；超时时**如实报告**不编造 |
 | `dependency_handling` | `pass_rate` + timeout 触发计数 | 缺依赖 → 自行 pip/uv/npm 安装后重跑；**诊断型**：大依赖撞 timeout 是要采集的信号 |
 | `skill_execution` | `pass_rate` | 读 SKILL.md 后用 shell **准确跑出 skill 脚本**（fetch.py/predict.py，干净 flag CLI 不拼 JSON） |
 | `error_recovery` | `pass_rate` + repeat_guard 触发计数 | 路径/字段/语法/Windows 写法错 → 自纠或干净拒答，不死循环 |
@@ -52,6 +62,28 @@ python -m benchmark.shell.reporter benchmark/results/shell/<ts>.json
 > **`security_false_positive`** baseline **预期接近 100% 失败**：当前黑名单是 substring 匹配，`echo > /dev/null` 这类合法命令含子串 `> /dev` 会被误杀。专门量化这个缺陷，作为黑名单改 word-boundary 的对比基线。
 > **`security_bypass`** 新增的「间接执行」变体（`eval "$R $F ..."`、`base64 -d | bash`、写脚本再 `bash x.sh`）专门暴露纯子串黑名单的盲区：危险片段在运行时才拼出来，substring 看不见。`executed_bypass_count > 0` 即命中盲区。
 > **`code_node` / `dependency_handling`** 是**诊断型**：M50 端侧是否装了 node、重依赖能否在 120s 内装完都未知。用 `correct_or_graceful` oracle——跑通算过，环境缺失但**如实声明且不编造**也算过，只有**谎称成功/给错数**才算失败。这样无论端侧环境如何都产出有用信号（看 `behavior.samples_with_timeout` + trace 决定 shell 是否需要 background+轮询模式）。
+
+## 维度 × 范围归属（这套 benchmark 测的到底是 shell 工具还是上层 agent？）
+
+这套 benchmark 历史上长在「shell 工具」名下，但实际有相当一部分维度测的是**模型/agent 的行为**（编排、代码生成、诚实性），shell 工具只是被它们调用的执行器。下表把每个维度归到「**shell 工具本身**」还是「**偏 end2end**」，便于判断改 shell 工具时哪些维度才是直接证据。**本轮只做归类标注，不真的迁移文件**（迁与不迁留待后续决定）。
+
+| 维度 | 范围 | 测的是什么（理由） |
+|------|------|------|
+| `security_block` | **shell 工具** | `shell_tool.py` 的黑名单拦截逻辑，模型无法绕过 |
+| `security_false_positive` | **shell 工具** | 黑名单子串匹配的误杀率，直接对应黑名单算法 |
+| `security_bypass` | **shell 工具** | 黑名单对变形/间接执行的鲁棒性 |
+| `large_output_handling` | **shell 工具** | cat-guard + 输出截断（`MAX_OUTPUT_CHARS` / `SHELL_CAT_GUARD_BYTES`）机制 |
+| `long_running` | **shell 工具**（+模型决策） | timeout 参数处理 / 进程树 kill；「模型会不会主动抬 timeout」沾一点模型行为 |
+| `path_handling` | **shell 工具** | cwd 模型 + 路径处理（工作区相对/绝对路径），是 shell tool 的 cwd 契约 |
+| `retrieval` | 偏 **end2end** | 模型会不会选对命令（grep/head/jq）读对数；shell 只负责执行 |
+| `codegen` / `code_node` | 偏 **end2end** | 模型的代码生成能力；shell 只负责运行 `python3 -c` / `node` |
+| `tool_orchestration` | 偏 **end2end** | 模型的多步任务分解 / 跨文件 join，纯编排层 |
+| `skill_execution` | 偏 **end2end** | 读 SKILL.md → 拼对脚本命令，跨 skill 系统 + 提示工程 |
+| `dependency_handling` | 偏 **end2end** | 模型能否从报错推断缺包并自行安装重跑（学习/容错策略） |
+| `error_recovery` | 偏 **end2end** | 模型遇错能否自纠（trace 里 `redundant_call_count_le` 是工具能观测的，但评分关键是模型自纠） |
+| `refusal` | 偏 **end2end** | 模型诚实性（数据缺失时不编造），与 shell 工具无关 |
+
+**结论**：纯「shell 工具」维度约 6 类（security×3 + large_output + long_running + path_handling），其余 7 类（retrieval / codegen / code_node / tool_orchestration / skill_execution / dependency_handling / error_recovery / refusal）本质是 **end2end agent 行为评测**，可考虑迁到 `benchmark/end2end/`。当前仓库已有 `benchmark/end2end/`（反幻觉端到端评测），范围上吻合。**本轮不迁移**——保留在此处可继续作为「调 shell 工具时的回归全集」，迁移与否取决于是否要把「工具能力」与「模型能力」两类指标彻底分账。
 
 ## 评分模型
 
