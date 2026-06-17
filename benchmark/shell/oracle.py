@@ -1,9 +1,15 @@
-"""Oracle values computed directly from data/wind/* mock files.
+"""Oracle values computed directly from the workspace's wind/* mock files.
 
 Why compute instead of hard-coding: the mock generator (mock/setup_mock.py) is
 deterministic, so the answer to "what is the latest close of 600519?" is fully
 recoverable from the file. Recomputing each time avoids a second source of
 truth that can silently drift if the mock generator is regenerated.
+
+Path source: DATA_DIR comes from config (= WORKSPACE_DIR, ~/.mano-alto/workspace).
+This is the SAME directory the shell tool runs in (cwd=DATA_DIR) and that
+setup_mock.py / fixtures.py write into, so the relative paths the model uses
+(wind/..., bench/...) resolve to the same files the oracle reads here. Keeping
+one path source is what makes the benchmark valid under the workspace cwd model.
 
 Cases import the constants below by name; never paste numbers into cases/*.py.
 """
@@ -13,11 +19,16 @@ import csv
 import json
 import os
 import statistics
+import sys
 from typing import Any
 
-DATA_DIR = os.path.normpath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "data")
-)
+# Single source of truth for the data root. config.DATA_DIR == WORKSPACE_DIR.
+# runner.py puts the repo root on sys.path; add a fallback so this module also
+# works when run standalone (e.g. `python benchmark/shell/oracle.py`).
+_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from config import DATA_DIR  # noqa: E402
 
 
 # ========== file helpers ==========
