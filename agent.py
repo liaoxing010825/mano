@@ -368,9 +368,32 @@ class Conversation:
                 return
 
             if turn_count >= MAX_TURNS:
-                text = "[system] Max turn limit reached, stopping."
-                self.messages.append({"role": "assistant", "content": text})
-                yield {"type": "final", "text": text, "turns": turn_count,
+                # Tool budget exhausted. Rather than bailing with an error, make
+                # one last call with tools disabled so the model must synthesize a
+                # best-effort answer from everything gathered over the prior turns
+                # (possibly incomplete — the nudge tells it to say so).
+                self.messages.append({
+                    "role": "user",
+                    "content": ("[system] Tool-call budget reached — no more tools "
+                                "available. Give your best answer now using what "
+                                "you've already gathered; note anything left "
+                                "incomplete."),
+                })
+                try:
+                    response = client.chat.completions.create(
+                        model=MODEL,
+                        messages=self.messages,
+                        tool_choice="none",
+                    )
+                    final = response.choices[0].message.content or ""
+                    if response.usage and response.usage.prompt_tokens:
+                        self.peak_tokens = max(self.peak_tokens,
+                                               response.usage.prompt_tokens)
+                except Exception as e:  # noqa: BLE001
+                    final = ("[system] Max turn limit reached, and the wrap-up "
+                             f"answer could not be generated: {e}")
+                self.messages.append({"role": "assistant", "content": final})
+                yield {"type": "final", "text": final, "turns": turn_count,
                        "tool_calls": tool_calls_made, "peak_tokens": self.peak_tokens,
                        "timings": self.last_timings}
                 return
