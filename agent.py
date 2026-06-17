@@ -344,6 +344,23 @@ class Conversation:
         # was last built (additive only — see _sync_skills).
         self._sync_skills()
 
+        # Heal a dangling tail left by a previous interrupted/failed turn so the
+        # next request is a valid sequence (otherwise the backend 500s):
+        #  - assistant(tool_calls) with no following tool replies -> drop it (the
+        #    tools never ran), so we don't send tool_calls without their results.
+        #  - a trailing user with no assistant reply -> drop it, so appending the
+        #    new user can't create two consecutive user messages.
+        # Either way the user's new input below becomes the clean next turn.
+        while self.messages and self.messages[-1].get("role") in ("user", "assistant"):
+            last = self.messages[-1]
+            if last.get("role") == "assistant" and last.get("tool_calls"):
+                self.messages.pop()                       # unanswered tool calls
+                continue
+            if last.get("role") == "user":
+                self.messages.pop()                       # unanswered prior user
+                continue
+            break
+
         if images:
             from images import image_block, resolve_image
             blocks = [{"type": "text", "text": user_input}] if user_input else []
@@ -362,9 +379,9 @@ class Conversation:
 
         while True:
             if cancel.is_set():
-                text = "[system] Stopped by user."
+                text = "[已停止]"
                 self.messages.append({"role": "assistant", "content": text})
-                yield {"type": "error", "text": "stopped by user"}
+                yield {"type": "stopped", "text": "已停止"}
                 return
 
             if turn_count >= MAX_TURNS:

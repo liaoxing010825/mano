@@ -131,6 +131,18 @@ export default function ChatPage() {
             };
           }
           break;
+        case "stopped":
+          // User-initiated stop is a NORMAL action, not an error — render a
+          // neutral note (no red error styling), keep any partial output.
+          if (last()) {
+            next[next.length - 1] = {
+              ...last(),
+              final: last().final || "⏹ 已停止",
+              streaming: false,
+              liveOutput: "",
+            };
+          }
+          break;
         case "turn_end":
           if (last() && last().streaming) {
             next[next.length - 1] = { ...last(), streaming: false, liveOutput: "" };

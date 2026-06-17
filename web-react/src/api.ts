@@ -76,6 +76,7 @@ export type LogEvent =
   | { type: "compaction"; tokens: number; seq?: number }
   | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null; seq?: number }
   | { type: "error"; text: string; seq?: number }
+  | { type: "stopped"; text: string; seq?: number }
   | { type: "turn_end"; status: "ok" | "error" | "stopped"; seq?: number };
 
 export interface EventsPage {

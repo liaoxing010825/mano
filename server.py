@@ -220,9 +220,13 @@ def _run_turn(session_id: str, session: dict, message: str, image_paths: list,
                                  "tool_calls": event.get("tool_calls"),
                                  "peak_tokens": event.get("peak_tokens"),
                                  "timings": event.get("timings")}
+                    elif et == "stopped":
+                        # User-initiated stop: a normal outcome, not an error.
+                        final_text = event.get("text", "已停止")
+                        status = "stopped"
                     elif et == "error":
                         final_text = f"[error] {event.get('text', '')}"
-                        status = "stopped" if cancel.is_set() else "error"
+                        status = "error"
                     elif et != "tool_progress":
                         # tool_progress is UI-only; everything else is a render event.
                         turn_events.append(event)
