@@ -21,13 +21,18 @@ Adding a new skill (built-in or uploaded) requires NO change to this file.
 from skills import (
     any_enabled_takes_args,
     get_body,
-    get_roster,
     get_skill_names,
     has_skill,
 )
 from tools.registry import register_tool
 
 
+# STATIC description — deliberately lists NO skills. The skill roster lives ONCE,
+# in the system prompt's "## Skills" section (see prompts.py); duplicating it here
+# would (a) ship the same list twice in every request and (b) make this tool's
+# description vary with what's installed/enabled, defeating prompt caching of the
+# tool schema. This mirrors Claude Code's Skill tool, whose description says
+# "Available skills are listed in ... the conversation" and never inlines them.
 def _build_description() -> str:
     lines = [
         "Load a skill's instructions. A skill packages how to accomplish "
@@ -38,13 +43,16 @@ def _build_description() -> str:
         "SKILL.md). Read them, then follow them — typically by running the "
         "skill's bundled scripts with the `shell` tool, using the exact commands "
         "the instructions give.",
+        "",
+        "The available skills (with one-line descriptions) are listed in the "
+        "\"## Skills\" section of the system prompt. Load one when its description "
+        "matches the task.",
     ]
     if any_enabled_takes_args():
         lines.append(
-            "Only pass `args` when the skill is listed with an (args: ...) hint "
-            "below; most skills take no args and you should omit it."
+            "Only pass `args` when a skill's roster entry shows an (args: ...) "
+            "hint; most skills take no args and you should omit it."
         )
-    lines += ["", "Available skills:", get_roster() or "(none)"]
     return "\n".join(lines)
 
 
@@ -52,15 +60,16 @@ def _build_parameters() -> dict:
     props = {
         "name": {
             "type": "string",
-            "description": "The skill to load. Available: " + ", ".join(get_skill_names()),
+            "description": "The skill to load — one of the names listed in the "
+                           "system prompt's \"## Skills\" section.",
         },
     }
     # Only offer `args` if some enabled skill actually declares an argument-hint.
     if any_enabled_takes_args():
         props["args"] = {
             "type": "string",
-            "description": "Optional. Only for skills shown with an (args: <hint>) "
-                           "marker in the list above — pass values in that hint's "
+            "description": "Optional. Only for skills whose roster entry shows an "
+                           "(args: <hint>) marker — pass values in that hint's "
                            "shape (substituted into the skill's $ARGUMENTS / $name "
                            "placeholders). Omit for skills with no args hint.",
         }
