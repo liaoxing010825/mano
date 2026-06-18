@@ -10,6 +10,8 @@ orchestrate its tools based on the task. This is a capability we want to test.
 import os
 import sys
 
+from config import WORKSPACE_DIR
+
 # The model should ALWAYS know its platform, so it picks the right commands (e.g.
 # screen-capture / file-search give per-OS commands; without the platform note the
 # model would guess). The block is injected on every platform; only the CONTENT
@@ -27,11 +29,13 @@ _WINDOWS_ENV_BLOCK = """\
 Platform: Windows. Shell: bash (Git for Windows). Use Unix shell syntax, never \
 Windows syntax: forward slashes in paths (wind/x.json, NEVER wind\\x.json), and \
 /dev/null (NEVER nul).
-Your shell starts in your WORKSPACE — an empty scratch/output directory that is \
-your home. Save files you create with RELATIVE paths (e.g. output/report.md); \
-they land in the workspace. To read or operate on the USER'S existing files, use \
-their ABSOLUTE path — you can read anywhere on this machine. Do NOT prefix the \
-user's paths with the workspace, and do NOT cd into the workspace (you're already there).
+Your shell starts in your WORKSPACE ({workspace}) — an empty scratch/output \
+directory that is your home. Save files you create with RELATIVE paths (e.g. \
+output/report.md); they land in the workspace. To read or operate on the USER'S \
+existing files, use their ABSOLUTE path — you can read anywhere on this machine. \
+Do NOT prefix the user's paths with the workspace, and do NOT cd into the \
+workspace (you're already there). When you need the workspace's absolute path \
+(e.g. to copy a file into it), use the one above — do not guess it.
 </env>
 
 """
@@ -42,12 +46,14 @@ user's paths with the workspace, and do NOT cd into the workspace (you're alread
 _MACOS_ENV_BLOCK = """\
 <env>
 Platform: macOS. Shell: bash. Use standard Unix shell syntax.
-Your shell starts in your WORKSPACE — an empty scratch/output directory that is \
-your home. Save files you create with RELATIVE paths (e.g. output/report.md); \
-they land in the workspace. To read or operate on the USER'S existing files, use \
-their ABSOLUTE path (e.g. /Users/me/Documents/x.pdf) — you can read anywhere on \
-this machine. Do NOT prefix the user's paths with the workspace, and do NOT cd \
-into the workspace (you're already there).
+Your shell starts in your WORKSPACE ({workspace}) — an empty scratch/output \
+directory that is your home. Save files you create with RELATIVE paths (e.g. \
+output/report.md); they land in the workspace. To read or operate on the USER'S \
+existing files, use their ABSOLUTE path (e.g. /Users/me/Documents/x.pdf) — you \
+can read anywhere on this machine. Do NOT prefix the user's paths with the \
+workspace, and do NOT cd into the workspace (you're already there). When you need \
+the workspace's absolute path (e.g. to copy a file into it), use the one above — \
+do not guess it.
 </env>
 
 """
@@ -55,12 +61,14 @@ into the workspace (you're already there).
 _LINUX_ENV_BLOCK = """\
 <env>
 Platform: Linux. Shell: bash. Use standard Unix shell syntax.
-Your shell starts in your WORKSPACE — an empty scratch/output directory that is \
-your home. Save files you create with RELATIVE paths (e.g. output/report.md); \
-they land in the workspace. To read or operate on the USER'S existing files, use \
-their ABSOLUTE path (e.g. /home/me/docs/x.pdf) — you can read anywhere on this \
-machine. Do NOT prefix the user's paths with the workspace, and do NOT cd into \
-the workspace (you're already there).
+Your shell starts in your WORKSPACE ({workspace}) — an empty scratch/output \
+directory that is your home. Save files you create with RELATIVE paths (e.g. \
+output/report.md); they land in the workspace. To read or operate on the USER'S \
+existing files, use their ABSOLUTE path (e.g. /home/me/docs/x.pdf) — you can read \
+anywhere on this machine. Do NOT prefix the user's paths with the workspace, and \
+do NOT cd into the workspace (you're already there). When you need the \
+workspace's absolute path (e.g. to copy a file into it), use the one above — do \
+not guess it.
 </env>
 
 """
@@ -68,12 +76,16 @@ the workspace (you're already there).
 
 def _env_block() -> str:
     """Platform note for the system prompt — always present, content per-OS so the
-    model knows which platform's commands to use."""
+    model knows which platform's commands to use. The workspace absolute path is
+    injected so the model never has to GUESS it (guessing ~/workspace instead of
+    ~/.mano-alto/workspace was a real failure when copying a file into it)."""
     if os.name == "nt":
-        return _WINDOWS_ENV_BLOCK
-    if sys.platform == "darwin":
-        return _MACOS_ENV_BLOCK
-    return _LINUX_ENV_BLOCK
+        block = _WINDOWS_ENV_BLOCK
+    elif sys.platform == "darwin":
+        block = _MACOS_ENV_BLOCK
+    else:
+        block = _LINUX_ENV_BLOCK
+    return block.format(workspace=WORKSPACE_DIR)
 
 
 def _memory_section(memory: str) -> str:

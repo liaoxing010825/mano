@@ -35,83 +35,119 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
-# ========================= Windows backend (WSearch) =========================
+# ========================= Windows backend (Everything es + grep) =========
+# Filename search -> Everything's `es` CLI: it indexes the NTFS MFT, so it's
+# instant AND realtime (a just-created file is findable immediately — unlike the
+# Windows Search index, which lags minutes on new files). es does NOT read file
+# contents, so content search falls back to grep over the user's document dirs.
 
-def _esc_sql(s: str) -> str:
-    """Escape a value for a single-quoted SQL string literal ('' = one quote)."""
-    return s.replace("'", "''")
+import glob as _glob
+
+# Locate es.exe (winget install puts it under WinGet Packages; also try PATH).
+def _find_es():
+    import shutil
+    p = shutil.which("es")
+    if p:
+        return p
+    base = os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                        "Microsoft", "WinGet", "Packages")
+    hits = _glob.glob(os.path.join(base, "voidtools.Everything.Cli*", "es.exe"))
+    return hits[0] if hits else None
 
 
-def _build_sql(mode, query, exts, in_dir, days, limit):
-    """Build the SystemIndex SQL. Filename match uses LIKE on System.FileName;
-    full-text uses CONTAINS(System.Search.Contents, ...) — the latter is what
-    reads inside documents. Time/type/scope are AND-ed on."""
-    # System.ItemUrl gives the REAL path (file:C:/Users/...); System.ItemPathDisplay
-    # is the LOCALIZED display name (e.g. C:\用户\...\图片\) which won't open.
-    cols = "System.ItemUrl, System.DateModified"
-    where = []
+_ES = _find_es()
 
-    q = _esc_sql(query)
-    if mode == "name":
-        where.append(f"System.FileName LIKE '%{q}%'")
-    elif mode == "content":
-        where.append(f"CONTAINS(System.Search.Contents, '\"{q}\"')")
-    else:  # both: name OR content
-        where.append(f"(System.FileName LIKE '%{q}%' "
-                     f"OR CONTAINS(System.Search.Contents, '\"{q}\"'))")
 
+def _search_es(query, exts, in_dir, days, limit):
+    """Filename search via Everything. Builds an es query string (term + ext: +
+    folder + date:) and reads results from -export-txt (UTF-8, correct for CJK
+    paths — es's stdout uses a codepage that mangles Chinese)."""
+    import tempfile
+    if not _ES:
+        sys.stderr.write("Everything CLI (es.exe) not found — install voidtools."
+                         "Everything.Cli (and the Everything app must be running).\n")
+        return []
+    terms = [query] if query else []
     if exts:
-        ors = " OR ".join(f"System.FileName LIKE '%.{_esc_sql(e.lstrip('.'))}'"
-                          for e in exts)
-        where.append(f"({ors})")
+        terms.append("ext:" + ";".join(e.lstrip(".") for e in exts))
     if in_dir:
-        where.append(f"SCOPE='file:{_esc_sql(in_dir)}'")
+        terms.append(f'"{in_dir}"')   # a path fragment scopes es to that folder
     if days:
-        # DATEADD is supported in the index SQL dialect.
-        where.append(f"System.DateModified >= DATEADD(day, -{int(days)}, GETGMTDATE())")
+        terms.append(f"dm:last{int(days)}days")   # date-modified filter
+    args = [_ES] + terms + ["-sort", "date-modified-descending", "-n", str(int(limit))]
+    tmp = os.path.join(tempfile.gettempdir(), "es_filesearch_out.txt")
+    try:
+        subprocess.run(args + ["-export-txt", tmp], capture_output=True, timeout=30)
+        with open(tmp, encoding="utf-8", errors="replace") as f:
+            return [ln.strip() for ln in f if ln.strip()]
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write(f"es search failed: {e}\n")
+        return []
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
-    return (f"SELECT TOP {int(limit)} {cols} FROM SystemIndex "
-            f"WHERE {' AND '.join(where)} "
-            f"ORDER BY System.DateModified DESC")
+
+# Default dirs to grep for CONTENT (es can't read contents). Skim the user's
+# document-ish areas, not the whole disk. --in overrides this.
+_CONTENT_DIRS = [
+    os.path.join(os.path.expanduser("~"), d)
+    for d in ("Documents", "Downloads", "Desktop")
+]
+_GREP_SKIP = ("node_modules", ".venv", ".git", "__pycache__", "site-packages",
+              "cua-gym-sandbox")
 
 
-_PS = r"""
-$ErrorActionPreference='Stop'
-[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-$conn = New-Object -ComObject ADODB.Connection
-$conn.Open('Provider=Search.CollatorDSO;Extended Properties="Application=Windows";')
-$rs = $conn.Execute(@'
-{sql}
-'@)
-while(-not $rs.EOF){{
-  $u = $rs.Fields.Item('System.ItemUrl').Value
-  if($u){{
-    # file:C:/path -> C:\path (real, openable path; not the localized display name)
-    $p = $u -replace '^file:', '' -replace '/', '\'
-    [Console]::Out.WriteLine($p)
-  }}
-  $rs.MoveNext()
-}}
-$conn.Close()
-"""
+def _search_grep_content(query, exts, in_dir, days, limit):
+    """Content search via grep (es has no full-text). Recursive, case-insensitive,
+    binary-skipping, pruning big dependency dirs. Returns matching file paths."""
+    roots = [in_dir] if in_dir else [d for d in _CONTENT_DIRS if os.path.isdir(d)]
+    inc = [f"--include=*.{e.lstrip('.')}" for e in exts] if exts else [
+        f"--include=*.{e}" for e in
+        ("txt", "md", "csv", "json", "yaml", "yml", "toml", "ini", "cfg",
+         "env", "log", "py", "html", "xml")
+    ]
+    excl = [f"--exclude-dir={d}" for d in _GREP_SKIP]
+    paths = []
+    for root in roots:
+        # -r recursive, -l names only, -i case-insensitive, -I skip binary.
+        cmd = (["grep", "-rliI"] + inc + excl + ["--", query, root])
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
+            for ln in r.stdout.splitlines():
+                if ln.strip():
+                    paths.append(ln.strip())
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write(f"grep failed in {root}: {e}\n")
+    # newest first, capped
+    def _mtime(p):
+        try:
+            return os.path.getmtime(p)
+        except OSError:
+            return 0.0
+    if days:
+        import time as _t
+        cutoff = _t.time() - days * 86400
+        paths = [p for p in paths if _mtime(p) >= cutoff]
+    paths = sorted(set(paths), key=_mtime, reverse=True)
+    return paths[:limit]
 
 
 def _search_windows(mode, query, exts, in_dir, days, limit):
-    """Execute the index query via PowerShell ADODB; return matching paths."""
-    sql = _build_sql(mode, query, exts, in_dir, days, limit)
-    proc = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS.format(sql=sql)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
-    if proc.returncode != 0:
-        err = (proc.stderr or "").strip()
-        sys.stderr.write(err + "\n")
-        if "Search.CollatorDSO" in err or "provider" in err.lower():
-            sys.stderr.write(
-                "Windows Search index unavailable — is the 'Windows Search' "
-                "(WSearch) service running and indexing enabled?\n")
-        return []
-    return [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    """name -> Everything (es); content -> grep; both -> es names + grep contents."""
+    if mode == "name":
+        return _search_es(query, exts, in_dir, days, limit)
+    if mode == "content":
+        return _search_grep_content(query, exts, in_dir, days, limit)
+    # both: union, names first (instant), then content hits
+    names = _search_es(query, exts, in_dir, days, limit)
+    contents = _search_grep_content(query, exts, in_dir, days, limit)
+    seen = set(names)
+    return (names + [p for p in contents if p not in seen])[:limit]
+
 
 
 # ========================= macOS backend (Spotlight) =========================

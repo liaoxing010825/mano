@@ -138,6 +138,13 @@ def apply_cli_overrides(*, wind: str | None = None, quant: str | None = None):
 MAX_TURNS = 20                  # max tool-call turns
 MAX_CONTEXT_TOKENS = 30000      # context token ceiling
 COMPACT_THRESHOLD = 0.8         # compact at 80% of the ceiling
+# Micro-compaction (first, cheap line of defense; mirrors Claude Code's
+# microCompact): when over the water line, CLEAR the content of OLD tool results
+# (keep the conversation + tool-call commands intact, keep the most recent
+# MICRO_KEEP_RECENT_RESULTS results verbatim as the working set). Only if that
+# isn't enough does the lossy full compact() run. The data the cleared results
+# held is on disk and can be re-read with shell.
+MICRO_KEEP_RECENT_RESULTS = 6   # tool results kept verbatim by micro-compaction
 MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold (chars, hard cap)
 # When output exceeds MAX_OUTPUT_CHARS we keep the HEAD and the TAIL (the tail
 # often holds grep hits / the error / the final summary line) and drop the

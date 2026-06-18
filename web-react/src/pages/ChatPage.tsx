@@ -301,8 +301,15 @@ export default function ChatPage() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 relative scanlines">
-        <div ref={chatRef} className="flex-1 overflow-y-auto px-5 py-6">
-          <div className="max-w-3xl mx-auto">
+        <div
+          ref={chatRef}
+          className={
+            turns.length === 0
+              ? "flex-1 overflow-y-auto px-5 pt-16 pb-0"  // empty: top padding, logo divider flows above input
+              : "flex-1 overflow-y-auto px-5 pt-6 pb-0"    // chat: scrollable, top padding
+          }
+        >
+          <div className="max-w-3xl mx-auto w-full">
             {turns.length === 0 && <EmptyState onPick={send} />}
             {turns.map((t, i) => (
               <div key={i} className="mb-7">
@@ -403,7 +410,7 @@ function EmptyState({ onPick }: { onPick: (q: string) => void }) {
   let step = 0;
   const delay = () => ({ animationDelay: `${step++ * 80}ms` });
   return (
-    <div className="font-mono mt-[14vh] mb-8">
+    <div className="font-mono">
       <div className="boot-line text-[11px] text-term-faint tracking-widest mb-3" style={delay()}>
         MANO·ALTO · 端侧私人助手
       </div>
@@ -430,6 +437,11 @@ function EmptyState({ onPick }: { onPick: (q: string) => void }) {
             </span>
           </button>
         ))}
+      </div>
+
+      {/* Dark logo divider between examples and input */}
+      <div className="boot-line flex justify-center mt-8 mb-2" style={delay()}>
+        <img src="/mano-alto-logo-gray.svg" alt="MANO·ALTO" className="w-full max-w-[340px] opacity-30" />
       </div>
     </div>
   );
