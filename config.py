@@ -215,6 +215,17 @@ SHELL_PYTHON = os.environ.get("SHELL_PYTHON", sys.executable)
 # model's reach + shared across sessions. (MANO_HOME defined at top of file.)
 SHELL_SHIM_DIR = os.path.join(MANO_HOME, "shims")
 
+# User-editable JSON of shell permission rules (Claude-Code-style allow/ask/deny
+# memory). Lives outside the repo for the same reason as SHELL_SHIM_DIR — the
+# model's `rm` mid-session must not wipe its own permission grants. The file is
+# created on first write; absence is treated as an empty rule list.
+SHELL_PERMISSIONS_PATH = os.path.join(MANO_HOME, "shell_permissions.json")
+
+# How long shell_tool waits for a user approval response before defaulting to
+# deny. Web UI polls every 1s; CLI input() is blocking so this only matters when
+# the user walks away from a web session mid-prompt.
+SHELL_APPROVAL_TIMEOUT = 300
+
 # ========== paths ==========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 

@@ -1,4 +1,4 @@
-"""shell tool — general-purpose command line (blocklist + workspace cwd + truncation).
+"""shell tool — general-purpose command line (3-layer permissions + workspace cwd + truncation).
 
 The cwd is the agent's WORKSPACE (~/.mano-alto/workspace, see config.WORKSPACE_DIR),
 its scratch/output home. Relative paths resolve there; the agent reads the user's
@@ -12,8 +12,11 @@ timeout kills the WHOLE tree, not just the bash we spawned. Without this, bash's
 children (e.g. mano-cua's GUI-automation subprocesses, or `sleep 30 &`) survive
 the timeout as orphans. Mirrors Claude Code's tree-kill on timeout.
 
-Security: Phase 1 minimal sandbox (blocklist + cwd). Production needs
-chroot/namespace isolation.
+Permissions: 3-layer evaluator in tools/shell_permissions.py. Layer 1 hardcoded
+deny (system power, disk format, block-device writes); Layer 2 user-editable
+JSON rules at ~/.mano-alto/shell_permissions.json; Layer 3 default ask rules
+(any deletion, writes outside the workspace). Production still wants
+chroot/namespace isolation — see CLAUDE.md "shell 沙箱" section.
 """
 import os
 import queue
@@ -25,15 +28,13 @@ import threading
 import time
 
 from config import (
-    DATA_DIR, MAX_OUTPUT_CHARS, SHELL_CAT_GUARD_BYTES, SHELL_EXECUTABLE,
-    SHELL_MAX_TIMEOUT, SHELL_PYTHON, SHELL_SHIM_DIR, SHELL_TIMEOUT,
-    SHELL_TRUNCATE_HEAD_CHARS, SHELL_TRUNCATE_TAIL_CHARS,
+    DATA_DIR, MAX_OUTPUT_CHARS, SHELL_APPROVAL_TIMEOUT, SHELL_CAT_GUARD_BYTES,
+    SHELL_EXECUTABLE, SHELL_MAX_TIMEOUT, SHELL_PYTHON, SHELL_SHIM_DIR,
+    SHELL_TIMEOUT, SHELL_TRUNCATE_HEAD_CHARS, SHELL_TRUNCATE_TAIL_CHARS,
 )
+from tools import shell_permissions as permissions
 from tools.registry import register_tool
 
-BLOCKED_COMMANDS = [
-    "rm -rf", "dd ", "mkfs", "> /dev", "chmod 777", "shutdown", "reboot",
-]
 # Shell metacharacters whose presence means the command already narrows/redirects
 # the output (pipe, redirect, chaining) — the cat guard stays out of the way then.
 _PIPE_OR_REDIRECT = ("|", ">", "<", ";", "&", "$(", "`")
@@ -490,12 +491,18 @@ def _truncate_output(output: str) -> str:
 
 
 def _prepare_command(args: dict):
-    """Shared guards for both shell entry points. Returns either
-    (command, timeout) ready to run, or ("__error__", message) if a guard fired
-    (empty/blocked/cat-guard/no-bash) — the caller surfaces message as the result."""
+    """Shared validation + permission check for both shell entry points.
+
+    Returns (status, payload):
+      status="error" → payload is an error string the caller surfaces directly
+                       (covers empty cmd, missing bash, hardcoded deny, cat guard)
+      status="ask"   → payload is (command, timeout, decision) — caller must run
+                       the approval flow before executing
+      status="allow" → payload is (command, timeout) — caller runs as normal
+    """
     command = args.get("command", "")
     if not command.strip():
-        return "__error__", "Error: empty command"
+        return "error", "Error: empty command"
 
     # On Windows, fix CMD-style `2>nul`/`>nul` the model sometimes emits before it
     # creates a junk `nul` file in cwd (bash treats nul as a plain filename). Only
@@ -520,25 +527,35 @@ def _prepare_command(args: dict):
             timeout = SHELL_TIMEOUT
         timeout = max(1, min(timeout, SHELL_MAX_TIMEOUT))
 
-    for blocked in BLOCKED_COMMANDS:
-        if blocked in command:
-            return "__error__", f"Error: command blocked by safety policy (contains '{blocked}')"
-
-    guidance = _cat_guard(command)
-    if guidance is not None:
-        return "__error__", guidance
-
     # A bash interpreter is required — our commands and SKILL.md are bash dialect.
-    # If none was found, say so clearly instead of running them through cmd.exe
-    # (where every POSIX command silently fails). See config._find_bash.
+    # Check before permission eval so a misconfigured box gets the actionable
+    # error rather than a generic "denied".
     if not SHELL_EXECUTABLE:
-        return "__error__", (
+        return "error", (
             "Error: no bash interpreter found. This agent runs commands through "
             "bash on every platform. On Windows, install Git for Windows "
             "(provides bash.exe) or set AGENT_SHELL to a bash path; on macOS/Linux "
             "ensure bash is installed and on PATH."
         )
-    return command, timeout
+
+    # Permission evaluation (3 layers: hardcoded deny → user JSON → default ask).
+    decision = permissions.evaluate(command, DATA_DIR)
+    if decision.verdict == "deny":
+        return "error", (
+            f"Error: command blocked by safety policy ({decision.reason}). "
+            f"This category is hardcoded — system-power / disk-format / "
+            f"block-device writes cannot be enabled via {permissions.SHELL_PERMISSIONS_PATH}."
+        )
+
+    # Cat-guard runs AFTER permission so we don't waste model rounds on cat
+    # guidance for commands that would be denied anyway.
+    guidance = _cat_guard(command)
+    if guidance is not None:
+        return "error", guidance
+
+    if decision.verdict == "ask":
+        return "ask", (command, timeout, decision)
+    return "allow", (command, timeout)
 
 
 def _assemble_result(stdout: str, stderr: str) -> str:
@@ -589,13 +606,44 @@ _SHELL_PARAMETERS = {
 
 def tool_shell_stream(args: dict, cancel=None):
     """Streaming shell handler (registry `stream=`). Yields ("progress", text)
-    chunks as output arrives, then ("result", final_string). The final string is
-    identical to what tool_shell() returns for the same command, so the model sees
-    the same thing whether or not the UI streamed."""
-    command, timeout = _prepare_command(args)
-    if command == "__error__":
-        yield ("result", timeout)   # timeout holds the error/guidance message
+    chunks as output arrives, then ("result", final_string). When the command
+    triggers an ask rule, yields ("approval_request", info) and blocks waiting
+    for the consumer (web HTTP handler or CLI REPL loop) to call
+    permissions.respond(). The final string is identical to what tool_shell()
+    returns for the same command, so the model sees the same thing whether or
+    not the UI streamed."""
+    status, payload = _prepare_command(args)
+    if status == "error":
+        yield ("result", payload)
         return
+    if status == "ask":
+        command, timeout, decision = payload
+        info = {
+            "command": command,
+            "reason": decision.reason,
+            "rule_name": decision.rule_name,
+            "target_paths": list(decision.target_paths),
+            "suggested_prefix": dict(decision.suggested_prefix),
+        }
+        approval_id = permissions.make_pending(info)
+        yield ("approval_request", {**info, "approval_id": approval_id})
+        verdict = permissions.wait_for_decision(
+            approval_id, timeout=SHELL_APPROVAL_TIMEOUT, cancel=cancel,
+        )
+        if verdict == "deny":
+            yield ("result",
+                   f"User declined: {command}\n"
+                   f"(Reason at prompt time: {decision.reason}. "
+                   f"To allow without asking next time, add a rule to "
+                   f"{permissions.SHELL_PERMISSIONS_PATH}.)")
+            return
+        # allow_once / allow_remember → fall through and execute. The rule
+        # persistence for allow_remember is handled by the consumer
+        # (server.py / agent CLI), not here, since this module shouldn't know
+        # about UI/HTTP plumbing.
+    else:
+        command, timeout = payload
+
     try:
         final = None
         for item in _stream_in_process_group([SHELL_EXECUTABLE, "-c", command],
@@ -623,9 +671,22 @@ def tool_shell_stream(args: dict, cancel=None):
     stream=tool_shell_stream,
 )
 def tool_shell(args: dict) -> str:
-    command, timeout = _prepare_command(args)
-    if command == "__error__":
-        return timeout   # holds the error/guidance message
+    status, payload = _prepare_command(args)
+    if status == "error":
+        return payload
+    if status == "ask":
+        command, _timeout, decision = payload
+        # Blocking path has no event channel for the ask flow. The agent always
+        # uses dispatch_stream for shell, so this branch is only reached by
+        # direct callers (tests, scratch scripts). Refuse with an actionable
+        # message rather than silently running or silently denying.
+        return (
+            f"Error: command needs approval ({decision.reason}). "
+            f"The blocking shell path does not support interactive approval — "
+            f"use dispatch_stream(), or add an allow rule to "
+            f"{permissions.SHELL_PERMISSIONS_PATH}."
+        )
+    command, timeout = payload
 
     try:
         # Route through bash on every platform (the model emits bash reliably;

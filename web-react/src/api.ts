@@ -9,12 +9,20 @@ export interface SessionSummary {
 }
 
 export interface ToolEvent {
-  type: "tool_call" | "tool_result" | "compaction";
+  type: "tool_call" | "tool_result" | "compaction" | "approval_request";
   tool?: string;
   args?: string;
   result?: string;
   tokens?: number;
   turn?: number;
+  // approval_request payload (populated when type === "approval_request"):
+  command?: string;
+  reason?: string;
+  rule_name?: string;
+  approval_id?: string;
+  suggested_prefix?: { argv0?: string; path_prefix?: string };
+  target_paths?: string[];
+  tool_call_id?: string;
 }
 
 export interface Timings {
@@ -67,7 +75,9 @@ export type ChatEvent =
 
 // Events appended to a session's log, polled from GET /api/session/events.
 // turn_start opens a turn; tool_progress is live shell stdout (UI only); turn_end
-// settles it. The rest match the persisted ToolEvent shapes.
+// settles it. approval_request fires when the shell tool hits an "ask" rule
+// and is blocked waiting for the user's verdict — see ApprovalCard in
+// ToolSteps.tsx. The rest match the persisted ToolEvent shapes.
 export type LogEvent =
   | { type: "turn_start"; user: string; images?: string[]; seq?: number }
   | { type: "tool_call"; tool: string; args: string; turn: number; seq?: number }
@@ -77,7 +87,20 @@ export type LogEvent =
   | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null; seq?: number }
   | { type: "error"; text: string; seq?: number }
   | { type: "stopped"; text: string; seq?: number }
-  | { type: "turn_end"; status: "ok" | "error" | "stopped"; seq?: number };
+  | { type: "turn_end"; status: "ok" | "error" | "stopped"; seq?: number }
+  | {
+      type: "approval_request";
+      tool: string;
+      tool_call_id?: string;
+      turn: number;
+      command: string;
+      reason: string;
+      rule_name?: string;
+      target_paths?: string[];
+      suggested_prefix?: { argv0?: string; path_prefix?: string };
+      approval_id: string;
+      seq?: number;
+    };
 
 export interface EventsPage {
   events: LogEvent[];
@@ -210,6 +233,27 @@ export async function stopChat(sessionId: string): Promise<{ ok: boolean; stoppi
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId }),
+  });
+  return r.json();
+}
+
+/** Resolve a pending shell-permission approval. The server unblocks the tool
+ * waiter via permissions.respond(); for "allow_remember" it also persists a
+ * rule to ~/.mano-alto/shell_permissions.json so the same prefix is silent
+ * next time. */
+export async function postShellApprove(
+  sessionId: string,
+  approvalId: string,
+  decision: "allow_once" | "allow_remember" | "deny",
+): Promise<{ ok: boolean; decision: string }> {
+  const r = await fetch("/api/shell/approve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      approval_id: approvalId,
+      decision,
+    }),
   });
   return r.json();
 }

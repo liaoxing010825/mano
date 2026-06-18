@@ -94,6 +94,7 @@ export default function ChatPage() {
         case "tool_call":
         case "tool_result":
         case "compaction":
+        case "approval_request":
           if (last()) {
             const t = { ...last() };
             t.events = [...t.events, ev as unknown as ToolEvent];
@@ -327,7 +328,7 @@ export default function ChatPage() {
                 </div>
                 {/* assistant */}
                 <div>
-                  <ToolSteps events={t.events} liveOutput={t.streaming ? t.liveOutput : ""} />
+                  <ToolSteps events={t.events} liveOutput={t.streaming ? t.liveOutput : ""} sessionId={sessionId} />
                   {t.streaming && !t.final && (
                     <div className="text-sm text-term-muted animate-pulse">思考中…</div>
                   )}

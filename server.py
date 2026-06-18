@@ -520,6 +520,59 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send_json({"ok": True, "stopping": False})
 
+    def _handle_shell_approve(self):
+        """Resolve a pending shell-permission approval.
+
+        Body JSON: {session_id, approval_id, decision: "allow_once" |
+        "allow_remember" | "deny"}. The shell tool that emitted the
+        approval_request is blocked on permissions.wait_for_decision; we call
+        respond() to unblock it.
+
+        For "allow_remember", we ALSO append a rule to
+        ~/.mano-alto/shell_permissions.json so future same-prefix commands skip
+        the prompt — mirroring Claude Code's "always allow" mechanism.
+        Persistence happens here (not in shell_tool) because shell_permissions
+        is the data layer; HTTP is the only thing that knows the user's intent
+        was specifically "remember", not "allow once".
+        """
+        from tools import shell_permissions as sp
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"ok": False, "error": "bad json"}, status=400)
+            return
+
+        approval_id = (payload.get("approval_id") or "").strip()
+        decision = (payload.get("decision") or "").strip()
+        if decision not in ("allow_once", "allow_remember", "deny"):
+            self._send_json({"ok": False, "error": "bad decision"}, status=400)
+            return
+        if not approval_id:
+            self._send_json({"ok": False, "error": "missing approval_id"}, status=400)
+            return
+
+        # Read pending info BEFORE respond(), since respond() pops the entry.
+        info = sp.get_pending_info(approval_id) or {}
+
+        if decision == "allow_remember":
+            prefix = (info.get("suggested_prefix") or {}) if info else {}
+            argv0 = prefix.get("argv0")
+            if argv0:
+                rule_match = {"argv0": argv0}
+                if prefix.get("path_prefix"):
+                    rule_match["path_prefix"] = prefix["path_prefix"]
+                sp.append_rule({
+                    "name": f"ui-{int(time.time())}",
+                    "match": rule_match,
+                    "decision": "allow",
+                    "added_by": "ui",
+                })
+
+        ok = sp.respond(approval_id, decision)
+        self._send_json({"ok": ok, "decision": decision})
+
     def _handle_onboarding(self):
         """First-run onboarding submit. Body JSON: {answers: {about_user, ...}} or
         {skip: true}. Either way marks bootstrap done so the screen shows once.
@@ -693,6 +746,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/session/stop":
             self._handle_session_stop()
+            return
+        if path == "/api/shell/approve":
+            self._handle_shell_approve()
             return
         if path == "/api/onboarding":
             self._handle_onboarding()

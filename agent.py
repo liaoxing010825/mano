@@ -20,7 +20,9 @@ count); a cheap local estimate is only a fallback before the first request.
 """
 import json
 import os
+import sys
 import threading
+import time
 
 import httpx
 from openai import OpenAI
@@ -487,6 +489,15 @@ class Conversation:
                         if chunk[0] == "progress":
                             yield {"type": "tool_progress", "tool": tc.function.name,
                                    "chunk": chunk[1], "turn": turn_count}
+                        elif chunk[0] == "approval_request":
+                            # Forward upward so the consumer (web HTTP handler /
+                            # CLI REPL) can prompt the user. shell_tool blocks on
+                            # permissions.wait_for_decision until the consumer
+                            # calls permissions.respond(approval_id, ...).
+                            yield {"type": "approval_request",
+                                   "tool": tc.function.name,
+                                   "tool_call_id": tc.id,
+                                   "turn": turn_count, **chunk[1]}
                         else:  # ("result", text)
                             result = chunk[1]
                     if result is None:
@@ -526,6 +537,77 @@ class Conversation:
 
 # ========== CLI wrapper (back-compat) ==========
 
+
+def _cli_prompt_for_approval(ev: dict) -> str:
+    """Prompt the user at the terminal for a shell-permission decision.
+
+    Mirrors Claude Code's [1/2/3] prompt: allow once / allow & remember / deny.
+    Non-TTY stdin (piped input, daemon, headless CI) is handled with a
+    default-deny — we never want to silently auto-allow because the prompt
+    couldn't be shown. Returns one of 'allow_once' / 'allow_remember' / 'deny'.
+
+    On 'allow_remember', we also persist a rule to the user JSON here, BEFORE
+    returning, so the rule applies to the very next command in the same turn.
+    """
+    if not sys.stdin.isatty():
+        sys.stderr.write(
+            f"\n[permission] {ev['command']!r} needs approval ({ev['reason']}); "
+            f"stdin is not a TTY → defaulting to deny.\n"
+        )
+        return "deny"
+
+    prefix = ev.get("suggested_prefix") or {}
+    argv0 = prefix.get("argv0") or "<cmd>"
+    path_prefix = prefix.get("path_prefix") or ""
+    remember_label = (f"Allow `{argv0}` in {path_prefix} from now on"
+                      if path_prefix else f"Allow `{argv0}` from now on")
+
+    # ANSI is fine on macOS/Linux terminals; safe to skip styling on Windows
+    # by using bracketed labels only.
+    sys.stderr.write("\n─── Permission required ───\n")
+    sys.stderr.write(f"Command: {ev['command']}\n")
+    sys.stderr.write(f"Reason:  {ev['reason']}\n")
+    sys.stderr.write("\n  [1] Allow once\n")
+    sys.stderr.write(f"  [2] {remember_label}\n")
+    sys.stderr.write("  [3] Deny\n\n")
+    sys.stderr.flush()
+
+    while True:
+        try:
+            choice = input("Choice [1/2/3]: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            sys.stderr.write("\n[permission] aborted → deny\n")
+            return "deny"
+        if choice == "1":
+            return "allow_once"
+        if choice == "2":
+            # Persist BEFORE returning — see docstring.
+            from tools import shell_permissions as sp
+            rule_match = {"argv0": argv0}
+            if path_prefix:
+                rule_match["path_prefix"] = path_prefix
+            sp.append_rule({
+                "name": f"cli-{int(time.time())}",
+                "match": rule_match,
+                "decision": "allow",
+                "added_by": "cli",
+            })
+            sys.stderr.write(f"[permission] rule appended to {sp.SHELL_PERMISSIONS_PATH}\n")
+            return "allow_remember"
+        if choice == "3":
+            return "deny"
+        sys.stderr.write("Invalid choice — type 1, 2, or 3.\n")
+
+
+def _handle_cli_approval(ev: dict) -> None:
+    """Glue: prompt the user, then route the answer back to the tool's waiter
+    via permissions.respond(). Called from CLI/REPL event loops on each
+    approval_request event before iteration continues."""
+    from tools import shell_permissions as sp
+    decision = _cli_prompt_for_approval(ev)
+    sp.respond(ev["approval_id"], decision)
+
+
 def agent_loop(user_input: str, verbose: bool = True) -> dict:
     """One-shot helper over Conversation. Returns {final, turns, tool_trace, peak_tokens}."""
     convo = Conversation()
@@ -539,6 +621,8 @@ def agent_loop(user_input: str, verbose: bool = True) -> dict:
             tool_trace.append({"tool": ev["tool"], "result_preview": ev["result"][:200]})
             if verbose:
                 print(f"    -> {ev['result'][:100]}")
+        elif ev["type"] == "approval_request":
+            _handle_cli_approval(ev)
         elif ev["type"] == "compaction" and verbose:
             print(f"[compaction] tokens~{ev['tokens']}")
         elif ev["type"] == "final":
@@ -593,6 +677,8 @@ if __name__ == "__main__":
                         print(f"  · {ev['tool']}({ev['args'][:70]})")
                     elif ev["type"] == "tool_result":
                         print(f"    -> {ev['result'][:90]}")
+                    elif ev["type"] == "approval_request":
+                        _handle_cli_approval(ev)
                     elif ev["type"] == "compaction":
                         print(f"  [compaction -> ~{ev['tokens']} tokens]")
                     elif ev["type"] == "final":
