@@ -693,6 +693,50 @@ class Handler(BaseHTTPRequestHandler):
                          "truncated": truncated or (total > len(body.encode("utf-8"))),
                          "bytes": total})
 
+    def _handle_file_reveal(self):
+        """Reveal a file/dir in the OS file manager (Finder/Explorer), highlighting
+        it — so the user can manually open & verify a path the agent cited.
+
+        Same trust model as _handle_file_read: localhost-only, single-user, on-device,
+        data never leaves the device, so this is not a security boundary. We still
+        realpath-normalize and require the path to EXIST (no command on a bogus path),
+        and we invoke the reveal command with an ARGUMENT LIST (never a shell string)
+        so the path can't be interpreted as a command.
+        """
+        import subprocess
+        import sys
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"error": "bad request"}, status=400)
+            return
+        rel = (payload.get("path") or "").strip()
+        if not rel:
+            self._send_json({"error": "missing path"}, status=400)
+            return
+        data_root = os.path.realpath(config.DATA_DIR)
+        full = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(data_root, rel))
+        if not os.path.exists(full):
+            self._send_json({"error": "path not found"}, status=404)
+            return
+        if sys.platform == "darwin":
+            cmd = ["open", "-R", full]
+        elif os.name == "nt":
+            # explorer wants the select arg glued to the path: /select,<path>
+            cmd = ["explorer", "/select," + full]
+        else:
+            # Linux has no portable "reveal & select"; open the containing folder.
+            target = full if os.path.isdir(full) else os.path.dirname(full)
+            cmd = ["xdg-open", target]
+        try:
+            # Windows explorer returns exit code 1 even on success; don't check=True.
+            subprocess.run(cmd, timeout=10)
+        except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001
+            self._send_json({"error": f"reveal failed: {e}"}, status=500)
+            return
+        self._send_json({"ok": True})
+
     def _serve_file(self):
         # Prefer the built React app (web/dist/index.html); fall back to the
         # legacy single-file UI (legacy/index.html) if no build is present.
@@ -756,6 +800,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/shell/approve":
             self._handle_shell_approve()
+            return
+        if path == "/api/file/reveal":
+            self._handle_file_reveal()
             return
         if path == "/api/onboarding":
             self._handle_onboarding()

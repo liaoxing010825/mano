@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,7 +8,7 @@ import ToolSteps from "../components/ToolSteps";
 import References from "../components/References";
 import ConfirmDialog, { useConfirm } from "../components/ConfirmDialog";
 import { extractReferences } from "../references";
-import { IconGrid } from "../icons";
+import { IconGrid, IconExternalLink } from "../icons";
 import {
   listSessions,
   getSession,
@@ -16,6 +16,7 @@ import {
   startChat,
   fetchEvents,
   stopChat,
+  revealFile,
   type SessionSummary,
   type ToolEvent,
   type TurnStats,
@@ -35,6 +36,88 @@ interface ChatTurn {
 }
 
 const POLL_MS = 1000;
+
+// ---- path linkify: make file paths in answers revealable in Finder ----
+// Match paths the agent cites so the user can jump to them. Conservative so we
+// don't grab ordinary "a/b" tokens or URLs:
+//   - absolute: macOS/Linux well-known roots, or a Windows drive path
+//   - relative: only paths under a known workspace top dir (output/, wind/, ...);
+//     the reveal endpoint resolves these under the workspace.
+// Trailing punctuation (中文/英文) is excluded from the match.
+const _STOP = "[^\\s)）\"'，,；;：:、`]+";
+const PATH_RE = new RegExp(
+  `(?:\\/(?:Users|home|Applications|tmp|var|opt|etc|private|Volumes)\\/${_STOP}` +
+    `|[A-Za-z]:\\\\${_STOP}` +
+    `|(?<![\\/\\w.])(?:output|processed|wind|uploads|memory|contracts|legal|data)\\/${_STOP})`,
+  "g",
+);
+
+function RevealIcon({ path }: { path: string }) {
+  return (
+    <button
+      onClick={() => revealFile(path)}
+      title={`在 Finder 中定位：${path}`}
+      className="inline-flex align-middle mx-1.5 -translate-y-px text-term-faint hover:text-term-accent transition-colors"
+    >
+      <IconExternalLink className="w-3.5 h-3.5 inline" />
+    </button>
+  );
+}
+
+// Turn a plain string into [text, <RevealIcon/> after each path, text...].
+// Strings with no path pass through unchanged.
+function linkifyPaths(text: string, keyPrefix: string): React.ReactNode {
+  if (!text.includes("/") && !text.includes("\\")) return text;
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  PATH_RE.lastIndex = 0;
+  let i = 0;
+  while ((m = PATH_RE.exec(text)) !== null) {
+    const path = m[0];
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(path);
+    out.push(<RevealIcon key={`${keyPrefix}-${i++}`} path={path} />);
+    last = m.index + path.length;
+  }
+  if (out.length === 0) return text;
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+// Recursively apply linkifyPaths to string children, leaving rich nodes (links,
+// bold, inline code, ...) untouched. Used by the markdown leaf components below.
+function linkifyChildren(children: React.ReactNode, keyPrefix: string): React.ReactNode {
+  if (typeof children === "string") return linkifyPaths(children, keyPrefix);
+  if (Array.isArray(children)) {
+    return children.map((c, i) =>
+      typeof c === "string" ? (
+        <Fragment key={i}>{linkifyPaths(c, `${keyPrefix}-${i}`)}</Fragment>
+      ) : (
+        c
+      ),
+    );
+  }
+  return children;
+}
+
+// ReactMarkdown component overrides: linkify paths inside text-bearing leaves
+// (paragraphs, list items, table cells, AND inline code — the model often wraps a
+// path in backticks). Fenced code BLOCKS are left verbatim.
+const MD_COMPONENTS = {
+  p: ({ children }: { children?: React.ReactNode }) => <p>{linkifyChildren(children, "p")}</p>,
+  li: ({ children }: { children?: React.ReactNode }) => <li>{linkifyChildren(children, "li")}</li>,
+  td: ({ children }: { children?: React.ReactNode }) => <td>{linkifyChildren(children, "td")}</td>,
+  code: ({ className, children }: { className?: string; children?: React.ReactNode }) => {
+    // react-markdown v9 dropped the `inline` prop. A fenced block carries a
+    // `language-*` className and/or multiline text; inline `code` has neither —
+    // those (e.g. `/Users/.../note.md`) get the reveal icon, blocks stay verbatim.
+    const text = typeof children === "string" ? children : "";
+    const isBlock = !!className || text.includes("\n");
+    return <code className={className}>{isBlock ? children : linkifyChildren(children, "code")}</code>;
+  },
+};
+
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -344,7 +427,7 @@ export default function ChatPage() {
                       className={`prose-term ${t.error ? "text-term-down" : ""}`}
                       style={{ lineHeight: 1.7 }}
                     >
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.final}</ReactMarkdown>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{t.final}</ReactMarkdown>
                     </div>
                   )}
                   {!t.streaming && t.final && !t.error && (

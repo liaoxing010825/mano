@@ -190,6 +190,18 @@ export async function fetchFile(path: string): Promise<FileContent | { error: st
   return r.json();
 }
 
+// Reveal a path in the OS file manager (Finder/Explorer), highlighting the file —
+// so the user can manually open & verify a path the agent cited. Returns {ok} or
+// {error}; the server runs `open -R` (mac) / `explorer /select,` (Windows).
+export async function revealFile(path: string): Promise<{ ok?: boolean; error?: string }> {
+  const r = await fetch("/api/file/reveal", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  return r.json();
+}
+
 /**
  * Fire-and-forget: tell the server to spawn the ASR daemon now, so its ~20s cold
  * load runs in parallel with the user granting mic access and speaking. Called on
