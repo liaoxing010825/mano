@@ -82,3 +82,4 @@ research/
 | 2026-06-16 | [execution-architecture](2026-06-16-execution-architecture.md) | hanning (mac) |
 | 2026-06-17 | [compaction-amnesia-micro-compact](2026-06-17-compaction-amnesia-micro-compact.md) | hanning (mac) |
 | 2026-06-18 | [ondevice-fetch-and-cua-design](2026-06-18-ondevice-fetch-and-cua-design.md) | hanning (mac) |
+| 2026-06-18 | [minimal-setup-analysis](2026-06-18-minimal-setup-analysis.md) | Claude (DESKTOP-7AEHFER) |
