@@ -26,6 +26,30 @@ benchmark/
 | ② | `shell/` | shell 工具：用最少上下文准确读到目标数据（读取策略 / 截断 / 大文件处理） | 🚧 WIP |
 | ③ | `quantization/` | 模型量化：后摩 w4a8 端侧模型与原始模型在同套任务上的表现差异 | 🚧 WIP |
 
+## 非交互运行与 shell 审批（协作者必读）
+
+凡是**驱动 `agent.Conversation`** 的 benchmark（`shell/` 的 `runner.py`、`end2end/` 的 `run.py`）都会
+用到 shell 工具的三层权限系统。其中 Layer 2/3 判到 `ask` 的命令（删除类、写工作区外）会在
+`shell_permissions.wait_for_decision` 上**阻塞等待真人应答**——而 benchmark runner 不应答 `approval_request`
+事件，于是一路挂到 `SHELL_APPROVAL_TIMEOUT`（默认 300s）才超时默认 deny，既慢又会让 scorer 误判。
+
+非交互跑时设 env `SHELL_APPROVAL_POLICY`，审批流立即按策略返回、不再阻塞：
+
+```bash
+# 只剩 Layer 1 硬编码 deny（关机/格式化/写块设备）拦截，其余 ask 全部放行
+SHELL_APPROVAL_POLICY=allow_once python benchmark/shell/runner.py --backend stick
+SHELL_APPROVAL_POLICY=allow_once python benchmark/end2end/run.py
+```
+
+Windows PowerShell：`$env:SHELL_APPROVAL_POLICY="allow_once"; python ...`
+
+- 取值同 `respond()` 契约：`allow_once`（放行所有非-Layer-1 命令，benchmark 常用）/ `allow_remember` / `deny`；其他值按 `deny` 兜底。
+- **Layer 1 不受影响**：power/disk/block-device 在审批流之前就 error 返回，无论策略如何都拦得住。
+- 默认（不设 env）= 交互模式，网页/CLI 行为完全不变。
+- 取代旧的「临时放 `~/.mano-alto/shell_permissions.json` catch-all 规则、测完必须删」做法：env 仅活在单条命令进程内、**零残留**。
+- **`quantization/` 不受此影响**：它走外部 benchmark 框架（τ³-bench / Aider），不经过 mano-alto 的 shell 工具，无需设此 env。
+
+
 ## ① end2end — 端到端反幻觉
 
 **为什么**：agent 把落盘数据合成成报告，合成环节最易幻觉（报缺失数据的票、记错数、填未读字段、

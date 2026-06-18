@@ -231,7 +231,20 @@ SHELL_PERMISSIONS_PATH = os.path.join(MANO_HOME, "shell_permissions.json")
 # How long shell_tool waits for a user approval response before defaulting to
 # deny. Web UI polls every 1s; CLI input() is blocking so this only matters when
 # the user walks away from a web session mid-prompt.
-SHELL_APPROVAL_TIMEOUT = 300
+SHELL_APPROVAL_TIMEOUT = int(os.environ.get("SHELL_APPROVAL_TIMEOUT", "300"))
+
+# Headless approval policy. Empty ("") = interactive: an "ask" command blocks on
+# a real user response (web/CLI). A non-empty value makes wait_for_decision()
+# resolve IMMEDIATELY with that verdict instead of blocking — for benchmarks,
+# scratch scripts, and any non-interactive driver that doesn't answer the
+# approval_request event (they'd otherwise hang to SHELL_APPROVAL_TIMEOUT).
+# Layer 1 hardcoded deny is unaffected: it returns an error in _prepare_command
+# BEFORE the approval flow, so power/disk/block-device commands stay blocked
+# regardless of this policy. Only Layer 2/3 "ask" verdicts are short-circuited.
+# Valid values mirror the respond() contract: "allow_once" (run everything that
+# isn't a Layer-1 deny — the common benchmark setting), "allow_remember", or
+# "deny". Anything else is treated as "deny" (safe default).
+SHELL_APPROVAL_POLICY = os.environ.get("SHELL_APPROVAL_POLICY", "")
 
 # ========== paths ==========
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))

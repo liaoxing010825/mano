@@ -42,7 +42,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Optional
 
-from config import SHELL_APPROVAL_TIMEOUT, SHELL_PERMISSIONS_PATH
+from config import SHELL_APPROVAL_POLICY, SHELL_APPROVAL_TIMEOUT, SHELL_PERMISSIONS_PATH
 
 
 # ============================================================
@@ -785,7 +785,22 @@ def wait_for_decision(approval_id: str, timeout: float = SHELL_APPROVAL_TIMEOUT,
     """Block until a respond() arrives for this id, or timeout, or cancel
     fires. Returns the decision string ('allow_once'/'allow_remember'/'deny');
     on timeout or cancel returns 'deny' (safe default — the user walked away
-    or stopped the turn). `cancel` is an optional threading.Event."""
+    or stopped the turn). `cancel` is an optional threading.Event.
+
+    Headless short-circuit: when config.SHELL_APPROVAL_POLICY is set (benchmarks,
+    scratch scripts, any non-interactive driver), resolve IMMEDIATELY with that
+    policy instead of blocking. 'allow_once' lets every non-Layer-1 command run
+    (Layer 1 deny never reaches here — it errors out earlier in _prepare_command),
+    which is the "only the hardcoded layer blocks, everything else passes"
+    benchmark mode. Any value other than the respond() verdicts falls back to
+    'deny'. This makes the approval flow non-blocking without a per-driver event
+    handler or a leftover ~/.mano-alto/shell_permissions.json catch-all file."""
+    if SHELL_APPROVAL_POLICY:
+        with _PENDING_LOCK:
+            _PENDING.pop(approval_id, None)
+        if SHELL_APPROVAL_POLICY in ("allow_once", "allow_remember", "deny"):
+            return SHELL_APPROVAL_POLICY
+        return "deny"
     with _PENDING_LOCK:
         entry = _PENDING.get(approval_id)
     if not entry:

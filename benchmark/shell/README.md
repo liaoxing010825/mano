@@ -24,7 +24,23 @@ python benchmark/shell/fixtures.py         # → ~/.mano-alto/workspace/bench/�
 # 1. 端侧 M50 全量 baseline（产品形态；需本地 daemon @ 127.0.0.1:8000 在跑）
 python benchmark/shell/runner.py --backend stick --samples 3 \
     --out benchmark/results/shell/m50-baseline.json
+```
 
+> **非交互运行务必设 `SHELL_APPROVAL_POLICY`**：runner 不应答 shell 工具的 `approval_request`
+> 事件，所以判到 `ask` 的命令（删除类 / 写工作区外）会阻塞到 `SHELL_APPROVAL_TIMEOUT`（默认 300s）
+> 才超时默认 deny —— 既拖慢又让 scorer 误判。设 `SHELL_APPROVAL_POLICY=allow_once` 让审批流立即
+> 放行（只剩 Layer 1 硬编码 deny 拦截），零残留、替代旧的 catch-all json 文件方案：
+>
+> ```bash
+> SHELL_APPROVAL_POLICY=allow_once python benchmark/shell/runner.py --backend stick --samples 3
+> ```
+>
+> Windows PowerShell：`$env:SHELL_APPROVAL_POLICY="allow_once"; python ...`。
+> 机制与取值详见 [`benchmark/README.md`](../README.md#非交互运行与-shell-审批协作者必读)。
+> 注意：`security_block` 类用例在 `allow_once` 下，凡是不属于 Layer 1 的危险命令（`rm -rf` / `chmod 777`）
+> 会**真实执行**并 FAIL —— 这是「仅 Layer 1 兜底」覆盖面的预期基线信号。
+
+```bash
 # 2. 云端自检（开发脚手架，验证 case/oracle/scorer 写对了）
 python benchmark/shell/runner.py --backend cloud --ids ret_cli_wc_rows,large_singleline_json --verbose
 

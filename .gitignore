@@ -36,3 +36,4 @@ _local_models/
 .env
 .env.local
 *.tsbuildinfo
+scratch/blocklist_probe.py

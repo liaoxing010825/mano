@@ -235,7 +235,7 @@ cd data && QUANT_MODE=mock uv run ../skills/kronos/scripts/predict.py predict --
 - **shell 是否拆分**：暂不拆。按用户原则——**看 benchmark 结果决定，不主观判定**。tool_trace 已为此埋点。
 - **mock 数据**：行情数值为合成（setup_mock.py 里 `_gen_history` 确定性生成 110 根 + 10 根人工尾部）；
   研报/一致预期为人工编写。正式开发需接真实 Wind（WindPy）。
-- **shell 沙箱**：仅黑名单 + cwd，未强制 `ALLOWED_DIRS` 白名单（能跑出沙箱）。正式部署需 chroot/namespace。
+- **shell 沙箱**：三层权限系统（Layer 1 硬编码 deny + Layer 2 用户 JSON 规则 + Layer 3 默认 ask）+ cwd 限制，未强制 `ALLOWED_DIRS` 白名单（能跑出沙箱）。正式部署需 chroot/namespace。非交互运行（benchmark/脚本）设 env `SHELL_APPROVAL_POLICY=allow_once` 让 ask 流不阻塞、立即放行（详见 `benchmark/README.md`）。
 - **Kronos 路径硬编码**在 config（KRONOS_PYTHON / KRONOS_DIR / 权重目录），换机器需改或用环境变量覆盖。
 
 ## 用户偏好（重要约定）
