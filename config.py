@@ -336,4 +336,31 @@ ASR_AUTOSTART = os.environ.get("ASR_AUTOSTART", "1") == "1"   # server spawns da
 ASR_IDLE_TIMEOUT = int(os.environ.get("ASR_IDLE_TIMEOUT", "300"))  # self-exit after N idle s
 ASR_READY_TIMEOUT = int(os.environ.get("ASR_READY_TIMEOUT", "40"))  # wait for cold load (s)
 
+# ---- ASR backend selection -------------------------------------------------
+# Two interchangeable backends behind the SAME daemon HTTP contract (8799 /health
+# /prewarm /transcribe); only the spawned script + python + model differ:
+#   mano = funasr / Mano-ASR-0.8B on CPU torch venv (~3G host RAM). Default — does
+#          not require the compute stick, so it works on any dev machine.
+#   hmm  = Qwen3-ASR-0.6B precompiled .hmm on the Houmo M50 (device DDR ~1.5G,
+#          coexists with the 35B daemon). The on-device product path; set
+#          ASR_MODE=hmm on stick machines.
+ASR_MODE = os.environ.get("ASR_MODE", "mano").lower()   # "mano" | "hmm"
+
+# hmm-backend paths. Cross-repo absolute defaults point at service-35b (where the
+# downloaded model lives); override via env on other machines. Same hardcoded-path
+# convention as the KRONOS_* settings above.
+_SERVICE_35B_ASR = os.path.join(
+    os.path.dirname(BASE_DIR), "service-35b", "models", "asr"
+)
+ASR_HMM_MODEL_DIR = os.environ.get(
+    "ASR_HMM_MODEL_DIR",
+    os.path.join(_SERVICE_35B_ASR, "xh2_qwen3_asr_0.6b", "qwen3_asr_0.6b_1chip_2cores"),
+)
+ASR_HMM_PROCESSOR_DIR = os.environ.get(
+    "ASR_HMM_PROCESSOR_DIR", os.path.join(_SERVICE_35B_ASR, "Qwen3-ASR-0.6B")
+)
+# The hmm daemon needs tcim_lite + qwen_asr + librosa, which live in the agent's
+# own Python (sys.executable on the stick machine), NOT the funasr torch venv.
+ASR_HMM_PYTHON = os.environ.get("ASR_HMM_PYTHON", sys.executable)
+
 
