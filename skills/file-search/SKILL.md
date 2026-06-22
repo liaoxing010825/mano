@@ -61,7 +61,16 @@ uv run --script ${SKILL_DIR}/scripts/filesearch.py name --query "季度报告"
 4. **Confirm the right one** before answering: `ls -la "<path>"`, or verify content
    (pdf skill to extract text, or screen-capture + view_image to look). Sender
    names usually aren't in the filename — lean on content + type + time.
-5. **Report the full path** and a one-line why-this-one (matched name vs content,
+5. **A hit is a lead, not the answer — READ the file.** When you're after a *fact
+   inside* a file (a password, a number, an address), `content` search only tells
+   you *which file* holds it. Open that file (`cat`/`shell`, or the `pdf` skill) and
+   read out the actual value. Don't keep re-searching once you've found the file.
+6. **If a query comes up empty/irrelevant, change the WORD, not the `--limit`.**
+   `--limit` only caps how many files are listed — raising it never surfaces new
+   matches, so repeating the same query with a bigger limit is wasted. Instead try
+   synonyms and related terms (密码 ↔ 口令/passphrase/凭据; 发票 ↔ invoice/账单),
+   or switch `content`↔`name`↔`both`. Two empty tries on a word → switch the word.
+7. **Report the full path** and a one-line why-this-one (matched name vs content,
    when modified). Multiple plausible matches → list the top few with paths/dates.
 
 ## Notes

@@ -94,6 +94,20 @@ _START_LOCK = threading.Lock()
 _ASR_LOCK = threading.Lock()
 _ASR_PROC = None  # subprocess.Popen | None
 
+# ASR <-> vision device mutual exclusion. While any turn is sending an image to
+# the 35B (which loads a ~3.5GB visual encoder), the resident ASR daemon must be
+# stopped to free device DDR — both don't co-fit with the 35B on a 24GB stick.
+# _VISION_ACTIVE counts in-flight vision turns (a COUNTER, not a bool, so ASR is
+# only restored after the LAST concurrent vision turn ends). _asr_off_for_vision
+# records that we stopped ASR for vision so the turn-end path knows to bring it
+# back. See _stop_asr_for_vision / _after_vision_turn and agent.py's hooks.
+_VISION_LOCK = threading.Lock()
+_VISION_ACTIVE = 0
+_asr_off_for_vision = False
+# Per-turn marker (the pre-hook runs inside _run_turn's thread via convo.send, so
+# thread-local cleanly pairs each turn's stop with its own restore).
+_vision_turn_state = threading.local()
+
 
 def _asr_health(timeout: float = 1.0) -> bool:
     """True if the ASR daemon answers /health (i.e. is up and loaded)."""
@@ -159,6 +173,85 @@ def _ensure_asr_daemon(wait_ready: bool) -> bool:
             return True
         time.sleep(0.5)
     return False
+
+
+def _stop_asr_daemon(wait_gone: bool = True, timeout: float = 8.0) -> bool:
+    """Stop the ASR daemon to free its ~1.5GB device DDR (mirror of the spawn in
+    _ensure_asr_daemon). Returns True if ASR is confirmed gone. Idempotent.
+
+    Terminates the Popen we hold; if ASR was started outside this process (we
+    don't hold its handle but the port is up), kills the port owner via psutil —
+    reusing the same _port_owner_pid pattern _ensure_port_free uses."""
+    global _ASR_PROC
+    with _ASR_LOCK:
+        proc = _ASR_PROC
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=timeout)
+            except Exception:  # noqa: BLE001
+                proc.kill()
+            _ASR_PROC = None
+        elif _asr_health():
+            # Externally-started daemon: kill whoever owns the ASR port.
+            pid = _port_owner_pid(config.ASR_PORT)
+            if pid:
+                try:
+                    import psutil
+                    p = psutil.Process(pid)
+                    p.terminate()
+                    try:
+                        p.wait(timeout=timeout)
+                    except psutil.TimeoutExpired:
+                        p.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+    if not wait_gone:
+        return not _asr_health()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _asr_health() and not _port_in_use(config.ASR_PORT):
+            return True
+        time.sleep(0.3)
+    return not _asr_health()
+
+
+def _stop_asr_for_vision() -> bool:
+    """Pre-hook (called from agent.py before an image-bearing model call): stop the
+    ASR daemon so the 35B's visual encoder has device room. Idempotent per turn —
+    agent.py only calls this once per turn (vision_stopped_this_turn), and we mark
+    this thread's turn so the matching post-hook knows to restore. Returns True if
+    ASR is confirmed gone."""
+    global _asr_off_for_vision, _VISION_ACTIVE
+    with _VISION_LOCK:
+        _VISION_ACTIVE += 1
+    _vision_turn_state.stopped_asr = True
+    gone = _stop_asr_daemon(wait_gone=True)
+    if gone:
+        _asr_off_for_vision = True
+    return gone
+
+
+def _after_vision_turn() -> None:
+    """Post-hook (called from _run_turn's finally for EVERY turn): if THIS turn
+    stopped ASR for vision, decrement the in-flight counter and, once the last
+    vision turn ends, bring the ASR daemon back. No-op for text-only turns (they
+    never set the per-thread flag). The 35B frees the visual encoder right after
+    encoding (engine.release_visual), so device has room for ASR again."""
+    global _asr_off_for_vision, _VISION_ACTIVE
+    if not getattr(_vision_turn_state, "stopped_asr", False):
+        return  # this turn never stopped ASR (text-only) -> nothing to balance
+    _vision_turn_state.stopped_asr = False
+    with _VISION_LOCK:
+        if _VISION_ACTIVE > 0:
+            _VISION_ACTIVE -= 1
+        if _VISION_ACTIVE > 0:
+            return  # other vision turns still running; keep ASR down
+        if not _asr_off_for_vision:
+            return
+        _asr_off_for_vision = False
+    if config.ASR_RESTORE_AFTER_VISION:
+        _ensure_asr_daemon(wait_ready=False)  # respawn in background
 
 
 
@@ -266,6 +359,71 @@ def _run_turn(session_id: str, session: dict, message: str, image_paths: list,
             session["running"] = False
             session["thread"] = None
             session["cancel"] = None
+            # If this turn stopped the ASR daemon for a vision request, bring it
+            # back now (no-op for text-only turns; counter-guarded for concurrency).
+            _after_vision_turn()
+
+
+def _win_bring_explorer_to_front():
+    """Best-effort: raise the most-recently-opened Explorer window to the front.
+
+    `explorer /select,` reliably opens/locates the file, but a background process
+    (this server) cannot legally call SetForegroundWindow due to Windows'
+    foreground-lock — so the new window stays behind the browser. The accepted
+    workaround is to briefly attach our input thread to the target window's thread
+    (AttachThreadInput), which lifts the lock, then SetForegroundWindow + restore.
+
+    Pure ctypes (no pywin32 dep). Wrapped in a broad try: this is a nicety, it
+    must never break the reveal request. We give Explorer a moment to create the
+    window, then pick the topmost CabinetWClass/ExploreWClass window."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        time.sleep(0.35)  # let explorer.exe create/raise the window
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+
+        SW_SHOW, SW_RESTORE = 5, 9
+        target = wintypes.HWND(0)
+
+        # Find a top-level Explorer window (class CabinetWClass = file browser).
+        EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        buf = ctypes.create_unicode_buffer(256)
+        found = []
+
+        def _cb(hwnd, _lparam):
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            u32.GetClassNameW(hwnd, buf, 256)
+            if buf.value in ("CabinetWClass", "ExploreWClass"):
+                found.append(hwnd)
+            return True
+
+        u32.EnumWindows(EnumProc(_cb), 0)
+        if not found:
+            return
+        target = found[0]  # enumeration is top-of-Z-order first
+
+        # Lift the foreground lock by attaching to the target window's thread.
+        fg = u32.GetForegroundWindow()
+        cur_tid = k32.GetCurrentThreadId()
+        tgt_tid = u32.GetWindowThreadProcessId(target, None)
+        fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+
+        for tid in {tgt_tid, fg_tid}:
+            if tid and tid != cur_tid:
+                u32.AttachThreadInput(cur_tid, tid, True)
+        try:
+            u32.ShowWindow(target, SW_RESTORE)
+            u32.SetForegroundWindow(target)
+            u32.BringWindowToTop(target)
+            u32.ShowWindow(target, SW_SHOW)
+        finally:
+            for tid in {tgt_tid, fg_tid}:
+                if tid and tid != cur_tid:
+                    u32.AttachThreadInput(cur_tid, tid, False)
+    except Exception:  # noqa: BLE001
+        pass  # reveal already succeeded; front-raise is best-effort only
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -449,6 +607,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "empty audio"}, status=400)
             return
 
+        # Refuse to spawn ASR while a vision turn holds the device (they're mutually
+        # exclusive on the stick). The browser can retry once vision finishes.
+        if _VISION_ACTIVE > 0:
+            self._send_json({"ok": False,
+                             "error": "voice temporarily unavailable: image processing "
+                                      "in progress, please retry in a moment."},
+                            status=503)
+            return
+
         # Make sure the (on-demand) daemon is up and loaded before forwarding.
         if not _ensure_asr_daemon(wait_ready=True):
             hint = ("ASR daemon not ready. " + (
@@ -484,6 +651,10 @@ class Handler(BaseHTTPRequestHandler):
         The frontend calls this the instant the mic button is pressed, so the
         ~20s cold load runs in parallel with the user granting mic access and
         speaking — by the time they stop, the daemon is usually ready."""
+        # Don't spawn ASR while a vision turn holds the device (mutually exclusive).
+        if _VISION_ACTIVE > 0:
+            self._send_json({"ok": False, "status": "busy_vision"})
+            return
         started = _ensure_asr_daemon(wait_ready=False)
         ready = _asr_health()
         self._send_json({"ok": bool(started),
@@ -744,6 +915,12 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001
             self._send_json({"error": f"reveal failed: {e}"}, status=500)
             return
+        if os.name == "nt":
+            # explorer /select, opens/locates the window but, because this server
+            # is a background process, Windows' foreground-lock keeps the new
+            # Explorer window BEHIND the browser. Best-effort: pull the freshly
+            # opened Explorer window to the front. Never fail the request on this.
+            _win_bring_explorer_to_front()
         self._send_json({"ok": True})
 
     def _serve_file(self):
@@ -984,6 +1161,13 @@ def main():
     _ensure_port_free(PORT, restart=args.restart)
     config.apply_cli_overrides(wind=args.wind, quant=args.quant)
     r = set_backend(args.backend or config.BACKEND)
+
+    # Wire the ASR<->vision device mutex: agent.py calls the pre-hook before any
+    # image-bearing model call so the server can stop the ASR daemon (frees device
+    # for the 35B visual encoder). CLI/REPL never set this, so they keep zero ASR
+    # coupling. The post-hook (ASR restore) runs in _run_turn's finally directly.
+    import agent
+    agent._vision_pre_hook = _stop_asr_for_vision
 
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     _shown = "127.0.0.1" if HOST in ("127.0.0.1", "localhost") else HOST

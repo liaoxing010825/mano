@@ -164,6 +164,11 @@ SHELL_CAT_GUARD_BYTES = MAX_OUTPUT_CHARS
 SHELL_TIMEOUT = int(os.environ.get("SHELL_TIMEOUT", "120"))       # default (s)
 SHELL_MAX_TIMEOUT = int(os.environ.get("SHELL_MAX_TIMEOUT", "600"))  # ceiling (s)
 MAX_REPEAT_CALLS = 3            # max identical consecutive tool calls
+# Max consecutive replies truncated at the token cap (finish_reason="length")
+# before the turn gives up. On truncation the agent drops the cut-off output and
+# asks the model to redo it concisely; this bounds that retry so a model that
+# keeps over-generating fails fast instead of looping.
+MAX_TRUNCATION_RETRIES = 2
 
 # The shell tool runs the model's commands through bash (Git for Windows'
 # bash.exe). The model emits POSIX/bash commands far more reliably than
@@ -348,6 +353,15 @@ ASR_PYTHON = os.environ.get("ASR_PYTHON", KRONOS_PYTHON)
 ASR_AUTOSTART = os.environ.get("ASR_AUTOSTART", "1") == "1"   # server spawns daemon on demand
 ASR_IDLE_TIMEOUT = int(os.environ.get("ASR_IDLE_TIMEOUT", "300"))  # self-exit after N idle s
 ASR_READY_TIMEOUT = int(os.environ.get("ASR_READY_TIMEOUT", "40"))  # wait for cold load (s)
+
+# ASR <-> vision device mutual exclusion. The 35B's visual encoder and the hmm
+# ASR daemon both want scarce device DDR; on a 24GB stick they don't co-fit with
+# the 35B. So while a turn sends an image to the model, the server stops the ASR
+# daemon to free its ~1.5GB; the 35B frees the visual encoder right after encoding
+# (engine.release_visual), so when this is True the ASR daemon is respawned once
+# the vision turn ends. Set to 0 to leave ASR down after vision (until next manual
+# prewarm) — e.g. if you'd rather not pay the ASR cold-load after every image.
+ASR_RESTORE_AFTER_VISION = os.environ.get("ASR_RESTORE_AFTER_VISION", "1") == "1"
 
 # ---- ASR backend selection -------------------------------------------------
 # Two interchangeable backends behind the SAME daemon HTTP contract (8799 /health

@@ -34,6 +34,7 @@ from config import (
     COMPACT_THRESHOLD,
     MAX_CONTEXT_TOKENS,
     MAX_REPEAT_CALLS,
+    MAX_TRUNCATION_RETRIES,
     MAX_TURNS,
     MICRO_KEEP_RECENT_RESULTS,
     MODEL,
@@ -58,6 +59,33 @@ def _make_client(api_key: str, base_url: str) -> OpenAI:
 
 
 client = _make_client(API_KEY, BASE_URL)
+
+
+# ── vision device hook ───────────────────────────────────────────────────────
+# On the stick, the 35B's visual encoder and the ASR daemon can't co-fit in device
+# memory. server.py injects _vision_pre_hook to stop ASR right before an image is
+# sent to the model; it stays None for the CLI/REPL (no ASR, no coupling). The
+# hook is called at most once per turn (guarded by a per-turn flag) and returns
+# True if device was freed; False -> we abort the turn rather than crash the model.
+_vision_pre_hook = None  # callable() -> bool | None
+
+
+def _messages_have_active_image(messages) -> bool:
+    """True if an image_url block sits at/after the last user message — i.e. the
+    next model call will be a vision request. Windowed at the last user turn so a
+    mid-turn view_image tool message (which comes after the last user msg) counts,
+    while stale images from earlier turns (already answered) don't."""
+    last_user = 0
+    for i, m in enumerate(messages):
+        if m.get("role") == "user":
+            last_user = i
+    for m in messages[last_user:]:
+        c = m.get("content")
+        if not isinstance(c, str) and c:
+            for b in c:
+                if isinstance(b, dict) and b.get("type") == "image_url":
+                    return True
+    return False
 
 
 def set_backend(name: str) -> dict:
@@ -434,6 +462,8 @@ class Conversation:
         tool_calls_made = 0
         recent_calls: list[str] = []
         current_tokens = estimate_tokens(self.messages)
+        vision_stopped_asr = False   # did we stop ASR for an image this turn? (once)
+        truncation_retries = 0       # consecutive length-truncated replies (capped)
 
         while True:
             if cancel.is_set():
@@ -454,6 +484,14 @@ class Conversation:
                                 "you've already gathered; note anything left "
                                 "incomplete."),
                 })
+                # vision device gate (see below): free device for an image call.
+                if (not vision_stopped_asr and _vision_pre_hook is not None
+                        and _messages_have_active_image(self.messages)):
+                    if not _vision_pre_hook():
+                        yield {"type": "error", "text": "无法为视觉请求腾出算力棒显存"
+                               "（ASR 未能停止）。请稍后重试。"}
+                        return
+                    vision_stopped_asr = True
                 try:
                     response = client.chat.completions.create(
                         model=MODEL,
@@ -487,6 +525,18 @@ class Conversation:
                     current_tokens = estimate_tokens(self.messages)
                 yield {"type": "compaction", "tokens": current_tokens}
 
+            # Vision device gate: on the stick, the 35B visual encoder and the ASR
+            # daemon can't co-fit in device memory. Before sending an image to the
+            # model, ask the server (via the injected hook) to stop ASR and free
+            # device. Once per turn; fail-closed (abort) rather than crash the model.
+            if (not vision_stopped_asr and _vision_pre_hook is not None
+                    and _messages_have_active_image(self.messages)):
+                if not _vision_pre_hook():
+                    yield {"type": "error", "text": "无法为视觉请求腾出算力棒显存"
+                           "（ASR 未能停止）。请稍后重试。"}
+                    return
+                vision_stopped_asr = True
+
             try:
                 response = client.chat.completions.create(
                     model=MODEL,
@@ -518,6 +568,34 @@ class Conversation:
                     self.last_timings = None
 
             assistant_msg = response.choices[0].message
+
+            # Truncation guard: the backend reports finish_reason="length" when
+            # decode hit the token cap instead of EOS. A cut-off reply is unusable —
+            # most painfully a half-written <tool_call> that arrives as plain text
+            # (no native tool_calls) and would otherwise be shown to the user as the
+            # final answer. Don't surface the garbage; feed the model a terse "you
+            # were cut off, redo it concisely" and let it retry. Capped so a model
+            # that keeps over-generating fails fast instead of looping forever.
+            finish_reason = getattr(response.choices[0], "finish_reason", None)
+            if finish_reason == "length":
+                truncation_retries += 1
+                if truncation_retries > MAX_TRUNCATION_RETRIES:
+                    yield {"type": "error",
+                           "text": "模型输出过长、多次被截断，无法完成。请把请求拆小，"
+                                   "或要求更简短的结果（例如只要关键结论、不要逐条罗列）。"}
+                    return
+                # Drop the truncated text; tell the model to retry shorter.
+                self.messages.append({
+                    "role": "user",
+                    "content": ("（系统提示）你上一次的输出过长被截断，没有完成。请用"
+                                "明显更简短的方式重做：只给关键结论与必要数据，不要逐条"
+                                "罗列明细；若要写文件，从已落盘的数据文件读取、用简短脚本"
+                                "生成，不要把大量数据硬编码进代码。"),
+                })
+                yield {"type": "tool_progress",
+                       "text": f"输出过长被截断，正在请模型精简重试（{truncation_retries}/{MAX_TRUNCATION_RETRIES}）…"}
+                continue
+            truncation_retries = 0  # a clean (non-truncated) reply resets the counter
 
             # No tool call -> final answer for this turn.
             if not assistant_msg.tool_calls:
