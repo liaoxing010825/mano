@@ -73,6 +73,7 @@ research/
 | 2026-06-10 | [skill-creator-research](2026-06-10-skill-creator-research.md) | hanning (mac) |
 | 2026-06-10 | [ondevice-demo-fixes-and-open-items](2026-06-10-ondevice-demo-fixes-and-open-items.md) | 墨丘利 (DESKTOP-MERCURY) |
 | 2026-06-10 | [shell-tool-investigation](2026-06-10-shell-tool-investigation.md) | hanning (mac) |
+| 2026-06-10 | [tool-call-10task-test](2026-06-10-tool-call-10task-test.md) | 墨丘利 (DESKTOP-MERCURY) |
 | 2026-06-11 | [unified-setup-design](2026-06-11-unified-setup-design.md) | Claude (DESKTOP-7AEHFER) |
 | 2026-06-11 | [skill-marketplace-design](2026-06-11-skill-marketplace-design.md) | Claude (DESKTOP-7AEHFER) |
 | 2026-06-12 | [memory-design](2026-06-12-memory-design.md) | hanning (mac) |
@@ -80,7 +81,10 @@ research/
 | 2026-06-15 | [skill-adaptor-research](2026-06-15-skill-adaptor-research.md) | hanning (mac) |
 | 2026-06-16 | [quantization-aider-polyglot](2026-06-16-quantization-aider-polyglot.md) | 廖星 (DESKTOP-EUALFEF + mac_lx) |
 | 2026-06-16 | [execution-architecture](2026-06-16-execution-architecture.md) | hanning (mac) |
+| 2026-06-16 | [shell-benchmark-m50-baseline](2026-06-16-shell-benchmark-m50-baseline.md) | 廖星 (DESKTOP-EUALFEF) |
 | 2026-06-17 | [compaction-amnesia-micro-compact](2026-06-17-compaction-amnesia-micro-compact.md) | hanning (mac) |
 | 2026-06-18 | [ondevice-fetch-and-cua-design](2026-06-18-ondevice-fetch-and-cua-design.md) | hanning (mac) |
 | 2026-06-18 | [minimal-setup-analysis](2026-06-18-minimal-setup-analysis.md) | Claude (DESKTOP-7AEHFER) |
+| 2026-06-23 | [agent-eval-survey](2026-06-23-agent-eval-survey.md) | 廖星 (DESKTOP-EUALFEF) |
+| 2026-06-23 | [agent-eval-cases-plan](2026-06-23-agent-eval-cases-plan.md) | 廖星 (DESKTOP-EUALFEF) |
 | 2026-06-23 | [compaction-benchmark](2026-06-23-compaction-benchmark.md) | 廖星 (DESKTOP-EUALFEF) |
