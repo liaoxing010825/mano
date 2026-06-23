@@ -139,6 +139,21 @@ def _view_image_list_content() -> list[dict]:
     return h
 
 
+def _many_plain_turns(n: int = 40, chars: int = 800) -> list[dict]:
+    """Many medium-sized user/assistant turns, NO tool messages and NO single
+    oversized message. micro_compact has nothing to clear (no tool results) and
+    truncate_oversized_messages has nothing to truncate (each message is under the
+    per-message budget), so neither can shrink this — the only way to fit would be
+    to drop whole turns, which the auto path deliberately won't do. Forces send()
+    onto the over_limit path. Sized so the total comfortably exceeds a lowered
+    MAX_CONTEXT_TOKENS ceiling set by the runner."""
+    h = [_SYS]
+    for i in range(n):
+        h.append({"role": "user", "content": f"问题 {i}：" + ("讨" * chars)})
+        h.append({"role": "assistant", "content": f"回答 {i}：" + ("答" * chars)})
+    return h
+
+
 _BUILDERS = {
     "all_tool_messages": lambda **kw: _all_tool_messages(kw.get("n", 12)),
     "one_huge_user": lambda **kw: _one_huge_user(kw.get("chars", 1_000_000)),
@@ -148,6 +163,7 @@ _BUILDERS = {
     "tools_at_threshold": lambda **kw: _tools_at_threshold(),
     "orphan_tool_then_recleared": lambda **kw: _orphan_tool_then_recleared(),
     "view_image_list_content": lambda **kw: _view_image_list_content(),
+    "many_plain_turns": lambda **kw: _many_plain_turns(kw.get("n", 40), kw.get("chars", 800)),
 }
 
 

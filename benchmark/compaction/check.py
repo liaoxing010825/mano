@@ -186,10 +186,13 @@ def run_pure_assertions(case: dict, history: list, records: list) -> tuple[bool,
       ("tool_fields_complete",)           every fn's output keeps the 4 tool fields
       ("idempotent", "<fn name>")         that fn is idempotent on `history`
       ("under_context_budget", "<THR>") every fn's output is at/under THR
+      ("first_user_preserved",)           every fn keeps the first user msg verbatim
     Returns (all_passed, [(ok, detail)]).
     """
     import agent
-    fns = {"micro_compact": agent.micro_compact, "compact": agent.compact}
+    fns = {"micro_compact": agent.micro_compact, "compact": agent.compact,
+           "truncate_oversized_messages": agent.truncate_oversized_messages,
+           "truncate_to_recent_budget": agent.truncate_to_recent_budget}
     details: list[tuple[bool, str]] = []
     all_ok = True
 
@@ -233,6 +236,17 @@ def run_pure_assertions(case: dict, history: list, records: list) -> tuple[bool,
                 else:
                     ok, d = under_context_budget(r["out"], thr)
                     record(ok, f"[under_budget:{r['fn']}] {d}")
+        elif kind == "first_user_preserved":
+            # The original task (first user message) must survive as an anchor.
+            orig_first_user = next((m for m in history if m.get("role") == "user"), None)
+            for r in records:
+                if r["out"] is None:
+                    record(False, f"[first_user:{r['fn']}] no output (fn raised)")
+                    continue
+                out_first_user = next((m for m in r["out"] if m.get("role") == "user"), None)
+                ok = orig_first_user is not None and out_first_user == orig_first_user
+                record(ok, f"[first_user:{r['fn']}] "
+                           + ("preserved verbatim" if ok else "MISSING/altered"))
         else:
             record(False, f"[unknown pure assertion '{kind}']")
 
@@ -264,6 +278,39 @@ def eval_amnesia(assert_groups: dict, answer: str, trace: list) -> tuple[bool, l
                 ok, d = e2e_check._eval_one(answer or "", resolve_assertion(a))
             details.append((ok, f"[{group}] {d}"))
             all_ok = all_ok and ok
+    return all_ok, details
+
+
+# ========== over-limit driver ==========
+
+def eval_over_limit(assertions: list, event_types: list[str]) -> tuple[bool, list]:
+    """Evaluate an over_limit case against the event types send() actually yielded.
+
+    `event_types` is the ordered list of ev["type"] values collected by the runner.
+    Supported assertion tuples:
+      ("event_emitted", "<type>")   that event type appeared at least once
+      ("event_absent",  "<type>")   that event type never appeared
+    Returns (all_passed, [(ok, detail)]).
+    """
+    details: list[tuple[bool, str]] = []
+    all_ok = True
+    seen = set(event_types)
+    for a in assertions:
+        kind = a[0]
+        if kind == "event_emitted":
+            want = a[1]
+            ok = want in seen
+            details.append((ok, f"[event_emitted:{want}] "
+                                + ("yes" if ok else f"NOT emitted; saw {sorted(seen)}")))
+        elif kind == "event_absent":
+            nope = a[1]
+            ok = nope not in seen
+            details.append((ok, f"[event_absent:{nope}] "
+                                + ("absent" if ok else f"UNEXPECTEDLY emitted")))
+        else:
+            ok = False
+            details.append((ok, f"[unknown over_limit assertion '{kind}']"))
+        all_ok = all_ok and ok
     return all_ok, details
 
 

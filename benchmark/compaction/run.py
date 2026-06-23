@@ -129,7 +129,9 @@ def run_pure_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dic
     exceptions, then score structural invariants. No LLM."""
     name, params = case["history"]
     history = fixtures.build(name, **params)
-    fns = {"micro_compact": agent.micro_compact, "compact": agent.compact}
+    fns = {"micro_compact": agent.micro_compact, "compact": agent.compact,
+           "truncate_oversized_messages": agent.truncate_oversized_messages,
+           "truncate_to_recent_budget": agent.truncate_to_recent_budget}
     records = []
     for fn_name in case["apply"]:
         try:
@@ -306,6 +308,44 @@ def run_memory_case(case: dict, *, samples: int = 1, verbose: bool = False) -> d
             "details": last_det, "answer": _trim(last_ans, _ANSWER_CAP)}
 
 
+# ========== dimension 5: over-limit (no-LLM) ==========
+
+def run_over_limit_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """Drive send() on a history that micro_compact + truncate_oversized_messages
+    can't shrink, with MAX_CONTEXT_TOKENS lowered so the hard ceiling is breached.
+    Assert that send() emits `over_limit` and never reaches `final`. No LLM: the
+    over_limit branch returns BEFORE any model call, so this is deterministic and
+    CI-safe (we lower the ceiling below the irreducible size; the model is never
+    contacted)."""
+    name, params = case["history"]
+    history = fixtures.build(name, **params)
+
+    saved = agent.MAX_CONTEXT_TOKENS
+    event_types: list[str] = []
+    try:
+        # Irreducible size: micro (no tool results to clear) + truncate (no oversized
+        # single message) leave it essentially unchanged. Set the ceiling well below
+        # it so the post-compaction check trips the over_limit branch. Using the
+        # estimate of the built history guarantees we're under it regardless of tuning.
+        est = agent.estimate_tokens(history)
+        agent.MAX_CONTEXT_TOKENS = max(est // 2, 1)
+        convo = agent.Conversation(messages=copy.deepcopy(history))
+        for ev in convo.send(case.get("follow_up", "继续")):
+            event_types.append(ev.get("type"))
+            # over_limit is terminal; nothing should follow, but stop defensively so
+            # a regression that keeps going (e.g. into a real model call) is bounded.
+            if ev.get("type") in ("over_limit", "final", "error"):
+                break
+    finally:
+        agent.MAX_CONTEXT_TOKENS = saved
+
+    passed, details = check.eval_over_limit(case["assert"], event_types)
+    if verbose:
+        print(f"  over_limit events={event_types} -> {'PASS' if passed else 'FAIL'}")
+    return {**_meta(case), "passed": passed, "details": details,
+            "events": event_types}
+
+
 # ========== dispatch + aggregate ==========
 
 DISPATCH = {
@@ -313,6 +353,7 @@ DISPATCH = {
     "amnesia": run_amnesia_case,
     "long_context": run_long_context_case,
     "memory": run_memory_case,
+    "over_limit": run_over_limit_case,
 }
 
 
@@ -384,7 +425,8 @@ def _print_summary(report: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="compaction / memory benchmark")
     ap.add_argument("--dimension", default="all",
-                    choices=["all", "robustness", "amnesia", "long_context", "memory"])
+                    choices=["all", "robustness", "amnesia", "long_context", "memory",
+                             "over_limit"])
     ap.add_argument("--cases", default="", help="comma-separated case ids (overrides --dimension)")
     ap.add_argument("--samples", type=int, default=1, help="repeat each LLM case N times")
     ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND)

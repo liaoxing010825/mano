@@ -227,6 +227,19 @@ export default function ChatPage() {
             };
           }
           break;
+        case "over_limit":
+          // Context can't be fit even after micro + truncation. A clean terminal
+          // outcome, not a crash — render the notice with warning styling.
+          if (last()) {
+            next[next.length - 1] = {
+              ...last(),
+              final: last().final || "⚠ " + ev.text,
+              streaming: false,
+              error: true,
+              liveOutput: "",
+            };
+          }
+          break;
         case "turn_end":
           if (last() && last().streaming) {
             next[next.length - 1] = { ...last(), streaming: false, liveOutput: "" };

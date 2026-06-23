@@ -97,3 +97,44 @@ edge02_huge_user  XX under_context_budget: STILL OVER MAX_CONTEXT_TOKENS (600057
 - **CI**:robustness 维度零 LLM、秒级,建议接入 CI,每次改 compaction 先跑它。
 - **原则**(本次确立,已写入跨会话记忆):benchmark 遵循真实结果,失败如实 FAIL,绝不设粉饰桶——
   目的是找不足来优化,藏起来的失败 = 永不被修的漏洞。
+
+## 后续:优化压缩机制(2026-06-23 晚,同日)
+
+对照 Claude Code 源码(`src/services/compact/`:microCompact / autoCompact / compact + `BashTool/utils.ts`
+入口截断)后,落地两项改动修上面两个"待优化"里的**压缩机制**缺口(长上下文退化是模型能力问题,不在此列):
+
+**① 修 `edge02`——新增 `truncate_oversized_messages()`(借鉴 Claude 的 head+tail 入口截断):**
+- 纯函数,签名 `(messages)->(list,bool)`,对**单条**超 `MSG_TRUNCATE_HEAD_CHARS+TAIL_CHARS`(4000+2000)
+  的消息做 head+tail 截断,中段换标记;system 跳过、已截断的跳过(幂等)、list content 只截 text block 保结构。
+- 接进 `send()` 压缩管线:`micro_compact`(清旧 tool 结果)→ 仍超则 `truncate_oversized_messages`。
+- `edge02` 的 `apply` 由 `[micro,compact]` 改为 `[truncate_oversized_messages]`(pure 驱动对每个 apply 函数
+  独立判分,故只列真正干活的)→ **翻绿**(600k user 截到 ~3726 token,落进 30k 预算)。robustness **8/8**。
+
+**② 砍掉有损 `compact()` 自动调用——两段式 over_limit 握手(警告 → 用户继续则按 50% 预算截断):**
+- 有损 `compact()`(中段压成一行工具名)是 2026-06-17 失忆事故根因,**移出 `send()` 自动路径**
+  (函数体保留:amnesia 的 `full` 对照基线 + 未来手动 /compact)。
+- micro+截断后仍超**硬上限** `MAX_CONTEXT_TOKENS`(成因只剩"消息条数太多",已无 compact 删条数)→
+  **两段式握手**(`Conversation._over_limit_pending` 跨 send 维持状态):
+  - **第一段(warn)**:yield `over_limit`(`stage=warn`)告知"继续提问我会保留最近约一半对话、丢弃更早内容
+    (数据已落盘可重读)",**不丢任何内容**就结束本轮,由用户决定。
+  - **第二段(用户仍继续)**:`truncate_to_recent_budget()` 保留 system+首条 user(原始任务锚点)+ 最近填满
+    `OVER_LIMIT_KEEP_FRACTION`(=0.5) 预算的消息,中段**整体丢弃(非摘要)**,再正常作答。连这都放不下(最新单轮
+    过大)→ yield `over_limit`(`stage=blocked`)请用户拆小。
+- **50% 的取数依据**:MAX=30000、水位线 0.8=24000、system prompt ~12%。截到 50% 预算后总量 ~62%,稳在水位线下
+  且留 ~5k(≈2 轮)给后续问题+工具结果,不至于问一句又立刻超限;>60% 余量太小、<40% 丢得过多。
+- **为何不学 Claude 的"压不动就丢最老消息组"(`truncateHeadForPTLRetry`)**:它依赖"先 LLM 摘要再丢",
+  mano-alto 纯规则不调 LLM,照搬=丢老消息且无替代记录=重蹈失忆。两段式握手让**用户知情且掌控**——
+  先警告、用户确认(继续提问)才丢,更符合文件驱动定位(数据在磁盘,开新会话即恢复)与"不粉饰"原则。
+
+**新增 benchmark 覆盖(零 LLM,可进 CI):**
+- 维度 `over_limit`(`ovl01_many_plain_turns`):fixture `many_plain_turns`(40 条中等 user/assistant,无 tool 故
+  micro 无可清、无单条超大故 truncate 无效)→ 调低 `MAX_CONTEXT_TOKENS` 逼出超限 → 断言第一段 `event_emitted=
+  over_limit`(stage=warn)且 `event_absent=final`(模型调用前 return,零网络、确定性)。**1/1 通过**。
+- robustness `edge09_recent_budget_cut`:对 `truncate_to_recent_budget` 断言 `under_context_budget` + 新原语
+  `first_user_preserved`(首条 user 逐字保留)+ `idempotent` + `api_valid`(无 orphan tool)。**通过**
+  (实测 81→30 条、~14641 token,落进 15000 目标且首条 user 仍在)。
+
+**净结果:** robustness **9/9**(edge02 翻绿 + edge09 新增)+ over_limit 1/1;compaction 自动路径现为
+**micro → truncate_oversized → (超限)warn → 用户继续则 truncate_to_recent_budget(50%)→ 否则 blocked**,
+彻底拆掉有损 compact 失忆雷,且超限处置对用户透明可控。代码:`agent.py`(2 新纯函数+两段式管线+消费端)、
+`config.py`(3 常量)、`server.py`、`web-react/{api.ts,ChatPage.tsx}`、`benchmark/compaction/{cases,run,check,fixtures}.py`。

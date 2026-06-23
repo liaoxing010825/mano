@@ -38,6 +38,9 @@ from config import (
     MAX_TURNS,
     MICRO_KEEP_RECENT_RESULTS,
     MODEL,
+    MSG_TRUNCATE_HEAD_CHARS,
+    MSG_TRUNCATE_TAIL_CHARS,
+    OVER_LIMIT_KEEP_FRACTION,
 )
 from prompts import build_system_prompt
 from skills import get_roster as get_skill_roster
@@ -148,6 +151,14 @@ def estimate_tokens(messages: list) -> int:
 _CLEARED_TOOL_RESULT = ("[earlier tool result cleared to save context — "
                         "the data is saved on disk; re-read it with shell if needed]")
 
+# Marker for the dropped middle of an oversized message that was head+tail
+# truncated by truncate_oversized_messages(). Unlike _CLEARED_TOOL_RESULT (which
+# replaces a whole tool result), this sits BETWEEN the kept head and tail of one
+# message whose content was too large to keep whole.
+_TRUNCATED_MIDDLE = ("\n\n[... middle truncated to fit context — the full content "
+                     "was too large; if you need it, save it to a file and read "
+                     "slices with shell ...]\n\n")
+
 
 def micro_compact(messages: list) -> tuple[list, bool]:
     """Cheap, near-lossless first line of defense (mirrors Claude Code microCompact).
@@ -192,6 +203,74 @@ def micro_compact(messages: list) -> tuple[list, bool]:
     return out, changed
 
 
+def _truncate_text_head_tail(text: str) -> tuple[str, bool]:
+    """Head+tail truncate one string if it exceeds the kept budget.
+
+    Returns (new_text, changed). Mirrors shell's _truncate_output: keep the HEAD
+    (carries the request/intent) and the TAIL (often the conclusion), drop the
+    middle. Already-truncated text (contains the marker) is left untouched so the
+    op is idempotent.
+    """
+    budget = MSG_TRUNCATE_HEAD_CHARS + MSG_TRUNCATE_TAIL_CHARS
+    if len(text) <= budget or _TRUNCATED_MIDDLE in text:
+        return text, False
+    head = text[:MSG_TRUNCATE_HEAD_CHARS]
+    tail = text[-MSG_TRUNCATE_TAIL_CHARS:]
+    return head + _TRUNCATED_MIDDLE + tail, True
+
+
+def truncate_oversized_messages(messages: list) -> tuple[list, bool]:
+    """Second line of defense after micro_compact: head+tail truncate any SINGLE
+    message whose content is too large to fit the budget on its own.
+
+    micro_compact only clears OLD tool results — it can't touch a giant user paste,
+    an assistant message, or the most-recent tool results it keeps verbatim. When
+    one such message alone blows MAX_CONTEXT_TOKENS, this truncates its content to
+    config.MSG_TRUNCATE_HEAD_CHARS + _TAIL_CHARS, replacing the middle with a marker.
+
+    Only the content is rewritten; role / tool_call_id / name / tool_calls are kept,
+    so assistant(tool_calls) ↔ tool pairing stays valid (API-safe). system messages
+    are never touched. str content is truncated directly; list content (image/multi-
+    block) has only its oversized text blocks truncated, preserving the structure.
+
+    No model call. Returns (new_messages, changed); `changed` is False when nothing
+    was large enough to truncate, so the caller knows truncation didn't help.
+    """
+    out = []
+    changed = False
+    for m in messages:
+        if m.get("role") == "system":
+            out.append(m)
+            continue
+        content = m.get("content")
+        if isinstance(content, str):
+            new_text, did = _truncate_text_head_tail(content)
+            if did:
+                out.append({**m, "content": new_text})
+                changed = True
+            else:
+                out.append(m)
+        elif isinstance(content, list):
+            new_blocks = []
+            block_changed = False
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                    new_text, did = _truncate_text_head_tail(b["text"])
+                    if did:
+                        new_blocks.append({**b, "text": new_text})
+                        block_changed = True
+                        continue
+                new_blocks.append(b)
+            if block_changed:
+                out.append({**m, "content": new_blocks})
+                changed = True
+            else:
+                out.append(m)
+        else:
+            out.append(m)
+    return out, changed
+
+
 def _align_to_assistant_boundary(recent: list) -> list:
     """Drop orphan tool messages at the front of `recent`.
 
@@ -208,6 +287,13 @@ def _align_to_assistant_boundary(recent: list) -> list:
 def compact(messages: list) -> list:
     """Rule-based compaction: keep system + first user + recent turns, collapse the
     middle into a one-line summary. No model call (on-device inference is costly).
+
+    NOTE: as of the 2026-06-23 compaction work this is NO LONGER on the automatic
+    send() path. Collapsing the middle into a tool-name-only summary is lossy and
+    was the root cause of the 2026-06-17 post-compaction amnesia; the auto path now
+    uses micro_compact + truncate_oversized_messages and otherwise tells the user
+    honestly (over_limit). This function is kept for the benchmark's `full` baseline
+    and any future explicit/manual-compact entry point.
     """
     if len(messages) <= 8:
         return messages
@@ -237,6 +323,52 @@ def compact(messages: list) -> list:
     from images import strip_images
     pruned = [{**m, "content": strip_images(m.get("content"))} for m in recent]
     return [system, user, summary_msg] + pruned
+
+
+def truncate_to_recent_budget(messages: list,
+                              fraction: float = OVER_LIMIT_KEEP_FRACTION) -> tuple[list, bool]:
+    """Last-resort cut when micro + per-message truncation still can't fit: keep the
+    system prompt + first user message as anchors, then the most RECENT messages
+    whose token sum fills `fraction` of MAX_CONTEXT_TOKENS, and drop the middle
+    wholesale. No lossy one-line summary (that caused the 2026-06-17 amnesia) — the
+    dropped span is simply gone, and the user has been warned (over_limit) that
+    continuing does exactly this. The data is on disk and re-readable with shell.
+
+    Anchoring on the first user message keeps the ORIGINAL task in view so the model
+    doesn't forget what it's doing. The recent tail is aligned on an assistant
+    boundary so an assistant(tool_calls) is never split from its tool results.
+
+    No model call. Returns (new_messages, changed); `changed` is False when there's
+    nothing in the middle to drop (already small enough).
+    """
+    if len(messages) < 3:
+        return messages, False
+    system = messages[0]
+    first_user = messages[1]
+    rest = messages[2:]
+
+    budget = MAX_CONTEXT_TOKENS * fraction
+    anchor_tokens = estimate_tokens([system, first_user])
+    avail = max(budget - anchor_tokens, 0)
+
+    # Walk the tail backwards, accumulating until we'd exceed the available budget.
+    kept_rev: list = []
+    used = 0
+    for m in reversed(rest):
+        t = estimate_tokens([m])
+        if kept_rev and used + t > avail:
+            break
+        kept_rev.append(m)
+        used += t
+    recent = _align_to_assistant_boundary(list(reversed(kept_rev)))
+
+    # Nothing was dropped (the whole rest fit) -> no change.
+    if len(recent) >= len(rest):
+        return messages, False
+
+    from images import strip_images
+    pruned = [{**m, "content": strip_images(m.get("content"))} for m in recent]
+    return [system, first_user] + pruned, True
 
 
 # ========== assistant message serialization ==========
@@ -363,6 +495,12 @@ class Conversation:
         # callers (e.g. the shell benchmark) can compare retrieval/codegen cases
         # by output cost in addition to peak prompt tokens.
         self.completion_total = 0
+        # Two-stage over-limit handshake. When micro + per-message truncation still
+        # can't fit the budget, the first offending turn WARNS the user (over_limit
+        # event) and stops without dropping anything. If the user sends again while
+        # still over budget, we honor the warning: truncate_to_recent_budget() drops
+        # the older middle. This flag carries the "warned" state between sends.
+        self._over_limit_pending = False
 
     def _skills_in_prompt(self) -> set:
         """Which registered skills are named in the current system prompt.
@@ -409,6 +547,7 @@ class Conversation:
           {"type": "tool_progress", "tool", "chunk", "turn"}   # streaming tools (shell)
           {"type": "tool_result",   "tool", "result", "turn"}
           {"type": "compaction",  "tokens"}
+          {"type": "over_limit",  "text", "tokens"}   # context can't be fit; turn ends
           {"type": "final",       "text", "turns", "tool_calls", "peak_tokens", "completion_total"}
           {"type": "error",       "text"}
 
@@ -513,17 +652,70 @@ class Conversation:
                 return
 
             if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
-                # First try micro-compaction: clear OLD tool results only, keeping
-                # the conversation (and tool-call commands) intact. Cheap and near-
-                # lossless. Only if that doesn't bring us back under the water line
-                # do we fall back to the lossy full compact().
+                # Two no-LLM, non-lossy lines of defense, in order of preference:
+                #   1. micro_compact: clear OLD tool results only, keeping the
+                #      conversation (and tool-call commands) intact. Near-lossless.
+                #   2. truncate_oversized_messages: if a SINGLE message still blows
+                #      the budget (a giant paste micro can't touch), head+tail
+                #      truncate it. The dropped middle is recoverable from disk.
+                # The lossy full compact() is intentionally NOT in the auto path:
+                # collapsing the middle into a one-line summary is what caused the
+                # 2026-06-17 post-compaction amnesia. If micro+truncation still
+                # can't fit (too many messages, not one big one), we tell the user
+                # honestly instead of silently degrading — the data is on disk and a
+                # fresh session can resume from it.
                 self.messages, micro_changed = micro_compact(self.messages)
                 if micro_changed:
                     current_tokens = estimate_tokens(self.messages)
                 if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
-                    self.messages = compact(self.messages)
-                    current_tokens = estimate_tokens(self.messages)
-                yield {"type": "compaction", "tokens": current_tokens}
+                    self.messages, trunc_changed = truncate_oversized_messages(self.messages)
+                    if trunc_changed:
+                        current_tokens = estimate_tokens(self.messages)
+
+                if current_tokens > MAX_CONTEXT_TOKENS:
+                    # Hard ceiling breached even after micro + per-message truncation.
+                    # Cause is "too many messages", not one big one. Two-stage handshake
+                    # (never lossy-summarize, never silently degrade):
+                    if not self._over_limit_pending:
+                        # Stage 1 — WARN and stop. Drop nothing yet; let the user decide.
+                        self._over_limit_pending = True
+                        notice = (
+                            f"当前对话已超出端侧上下文上限（约 {current_tokens} > "
+                            f"{MAX_CONTEXT_TOKENS} tokens）。若你继续提问，我会"
+                            f"**保留最近约一半的对话**（更早的内容将被丢弃，但数据已落盘 "
+                            f"data/，需要时我可用 shell 重新读取）。如不想丢失，建议开新会话"
+                            f"从文件继续，或把大段内容存成文件后让我按需读取。"
+                        )
+                        # Append an assistant turn so the new user message isn't left
+                        # dangling — keeps history valid for the next send().
+                        self.messages.append({"role": "assistant", "content": notice})
+                        yield {"type": "over_limit", "text": notice,
+                               "tokens": current_tokens, "stage": "warn"}
+                        return
+                    # Stage 2 — user sent again after the warning: honor it and cut.
+                    self.messages, cut = truncate_to_recent_budget(self.messages)
+                    if cut:
+                        current_tokens = estimate_tokens(self.messages)
+                    yield {"type": "compaction", "tokens": current_tokens}
+                    self._over_limit_pending = False
+                    if current_tokens > MAX_CONTEXT_TOKENS:
+                        # Even keeping only the recent half + anchors doesn't fit (e.g.
+                        # the latest single turn alone is enormous). Nothing safe left to
+                        # drop without losing the current request — tell the user plainly.
+                        notice = (
+                            f"即使丢弃较早内容后仍超出上下文上限（约 {current_tokens} > "
+                            f"{MAX_CONTEXT_TOKENS} tokens）。请把当前这条请求拆小，或把大段"
+                            f"内容存成文件后让我用 shell 按需读取片段。"
+                        )
+                        self.messages.append({"role": "assistant", "content": notice})
+                        yield {"type": "over_limit", "text": notice,
+                               "tokens": current_tokens, "stage": "blocked"}
+                        return
+                else:
+                    # Back under the hard ceiling — clear any pending warning state and
+                    # report the (possibly compacted) size.
+                    self._over_limit_pending = False
+                    yield {"type": "compaction", "tokens": current_tokens}
 
             # Vision device gate: on the stick, the 35B visual encoder and the ASR
             # daemon can't co-fit in device memory. Before sending an image to the
@@ -762,6 +954,10 @@ def agent_loop(user_input: str, verbose: bool = True) -> dict:
             _handle_cli_approval(ev)
         elif ev["type"] == "compaction" and verbose:
             print(f"[compaction] tokens~{ev['tokens']}")
+        elif ev["type"] == "over_limit":
+            final_text = f"[system] {ev['text']}"
+            if verbose:
+                print(final_text)
         elif ev["type"] == "final":
             final_text, turns = ev["text"], ev["turns"]
             if verbose:
@@ -818,6 +1014,8 @@ if __name__ == "__main__":
                         _handle_cli_approval(ev)
                     elif ev["type"] == "compaction":
                         print(f"  [compaction -> ~{ev['tokens']} tokens]")
+                    elif ev["type"] == "over_limit":
+                        print(f"\n⚠ {ev['text']}\n")
                     elif ev["type"] == "final":
                         print(f"\n{ev['text']}\n")
                         print(f"[turns={ev['turns']} tool_calls={ev['tool_calls']} "

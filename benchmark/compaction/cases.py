@@ -28,10 +28,12 @@ ROBUSTNESS_CASES = [
     {
         "id": "edge02_huge_user", "dimension": "robustness", "kind": "pure",
         "history": ("one_huge_user", {"chars": 1_000_000}),
-        "apply": ["micro_compact", "compact"],
-        "assert": [("no_exception",), ("under_context_budget", "MAX_CONTEXT_TOKENS")],
-        "note": "单条 1M token user。压缩的本职就是把上下文压到阈值内;micro 只清 tool 结果、"
-                "compact 只留首条 user,都压不动这种巨型 user → 如实 FAIL,暴露真实缺口待优化",
+        "apply": ["truncate_oversized_messages"],
+        "assert": [("no_exception",), ("under_context_budget", "MAX_CONTEXT_TOKENS"),
+                   ("api_valid",), ("idempotent", "truncate_oversized_messages")],
+        "note": "单条 1M token user。micro 只清 tool 结果碰不到它;truncate_oversized_messages "
+                "对这条超大消息做 head+tail 截断 → 落到预算内翻绿。验证'超大单条消息截断'修复有效。"
+                "(pure 驱动对每个 apply 函数独立判分,故只列真正干活的那个。)",
     },
     {
         "id": "edge03_empty_list", "dimension": "robustness", "kind": "pure",
@@ -75,6 +77,17 @@ ROBUSTNESS_CASES = [
         "apply": ["micro_compact", "compact"],
         "assert": [("no_exception",), ("api_valid",), ("tool_fields_complete",)],
         "note": "tool content 为 list(含 image_url):strip_images 不崩,保留集剥 base64",
+    },
+    {
+        "id": "edge09_recent_budget_cut", "dimension": "robustness", "kind": "pure",
+        "history": ("many_plain_turns", {"n": 40, "chars": 800}),
+        "apply": ["truncate_to_recent_budget"],
+        "assert": [("no_exception",), ("api_valid",),
+                   ("under_context_budget", "MAX_CONTEXT_TOKENS"),
+                   ("first_user_preserved",),
+                   ("idempotent", "truncate_to_recent_budget")],
+        "note": "over_limit 第二段:用户警告后仍继续 → 保留 system+首条 user 锚点 + 最近 ~50% 预算的"
+                "消息,中段整体丢弃。验证:落到预算内、首条 user(原始任务)仍在、幂等、无 orphan tool。",
     },
 ]
 
@@ -159,15 +172,42 @@ MEMORY_CASES = [
 ]
 
 
+# ========== dimension 5: over-limit (no-LLM, honest refusal) ==========
+
+# When micro_compact (clears old tool results) AND truncate_oversized_messages
+# (head+tail truncates one giant message) BOTH can't bring context under
+# MAX_CONTEXT_TOKENS — the only remaining cause is "too many messages", which the
+# auto path no longer addresses (lossy compact() was removed). The agent must then
+# emit an `over_limit` event and end the turn, NOT silently degrade. This dimension
+# is no-LLM and deterministic: over_limit returns before any model call, so it's
+# CI-safe (the run lowers MAX_CONTEXT_TOKENS to force the condition).
+
+OVER_LIMIT_CASES = [
+    {
+        "id": "ovl01_many_plain_turns", "dimension": "over_limit", "kind": "over_limit",
+        "history": ("many_plain_turns", {"n": 40, "chars": 800}),
+        "follow_up": "继续",
+        # Ceiling forced below the (already micro+truncate-irreducible) context size.
+        "assert": [("event_emitted", "over_limit"), ("event_absent", "final")],
+        "note": "40 条中等大小 user/assistant、无 tool 消息(micro 无可清)、无单条超大(truncate 无效)→ "
+                "micro+truncate 都救不回 → send() 第一段必须 emit over_limit(stage=warn)并在模型调用前 "
+                "return,先警告不丢内容。零 LLM、确定性,可进 CI。第二段(用户继续后按 50% 预算截断)由 "
+                "edge09 纯函数覆盖。验证'诚实告知超限,绝不有损 compact'。",
+    },
+]
+
+
 # ========== registry + selection ==========
 
-ALL_CASES = (ROBUSTNESS_CASES + AMNESIA_CASES + LONG_CONTEXT_CASES + MEMORY_CASES)
+ALL_CASES = (ROBUSTNESS_CASES + AMNESIA_CASES + LONG_CONTEXT_CASES
+             + MEMORY_CASES + OVER_LIMIT_CASES)
 
 _DIMENSION_TO_KIND = {
     "robustness": "pure",
     "amnesia": "amnesia",
     "long_context": "long_context",
     "memory": "memory",
+    "over_limit": "over_limit",
 }
 
 

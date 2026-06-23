@@ -70,6 +70,7 @@ export type ChatEvent =
   | { type: "tool_call"; tool: string; args: string; turn: number }
   | { type: "tool_result"; tool: string; result: string; turn: number }
   | { type: "compaction"; tokens: number }
+  | { type: "over_limit"; text: string; tokens?: number; stage?: "warn" | "blocked" }
   | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null }
   | { type: "error"; text: string };
 
@@ -84,10 +85,11 @@ export type LogEvent =
   | { type: "tool_progress"; tool: string; chunk: string; turn: number; seq?: number }
   | { type: "tool_result"; tool: string; result: string; turn: number; image?: string; seq?: number }
   | { type: "compaction"; tokens: number; seq?: number }
+  | { type: "over_limit"; text: string; tokens?: number; stage?: "warn" | "blocked"; seq?: number }
   | { type: "final"; text: string; turns: number; tool_calls: number; peak_tokens: number; timings?: Timings | null; seq?: number }
   | { type: "error"; text: string; seq?: number }
   | { type: "stopped"; text: string; seq?: number }
-  | { type: "turn_end"; status: "ok" | "error" | "stopped"; seq?: number }
+  | { type: "turn_end"; status: "ok" | "error" | "stopped" | "over_limit"; seq?: number }
   | {
       type: "approval_request";
       tool: string;

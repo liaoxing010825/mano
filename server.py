@@ -326,6 +326,13 @@ def _run_turn(session_id: str, session: dict, message: str, image_paths: list,
                         # User-initiated stop: a normal outcome, not an error.
                         final_text = event.get("text", "已停止")
                         status = "stopped"
+                    elif et == "over_limit":
+                        # Context can't be fit even after micro + truncation. A clean
+                        # terminal outcome (not a crash) — the event carries a friendly
+                        # notice that the frontend renders.
+                        final_text = event.get("text", "")
+                        status = "over_limit"
+                        turn_events.append(event)
                     elif et == "error":
                         final_text = f"[error] {event.get('text', '')}"
                         status = "error"

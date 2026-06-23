@@ -145,6 +145,25 @@ COMPACT_THRESHOLD = 0.8         # compact at 80% of the ceiling
 # isn't enough does the lossy full compact() run. The data the cleared results
 # held is on disk and can be re-read with shell.
 MICRO_KEEP_RECENT_RESULTS = 6   # tool results kept verbatim by micro-compaction
+# Second line of defense after micro-compaction: if a SINGLE message is so large
+# it blows the budget on its own (e.g. a giant user paste, or an image-less bulky
+# block micro can't touch), truncate_oversized_messages() head+tail truncates any
+# message whose content exceeds the sum of these two budgets. Mirrors shell's
+# head+tail truncation but sized PER-MESSAGE (looser than shell's per-output cap,
+# since a kept tail of conversation is more valuable than a tool dump). The head
+# carries the request/intent; the tail often carries the conclusion; the dropped
+# middle is replaced by a one-line marker. Sum (~6000 chars ≈ ~3600 tokens) stays
+# far under MAX_CONTEXT_TOKENS so one truncated message always fits the budget.
+MSG_TRUNCATE_HEAD_CHARS = 4000
+MSG_TRUNCATE_TAIL_CHARS = 2000
+# Last resort when even micro + per-message truncation can't fit the budget (too
+# MANY messages, not one big one). The agent first WARNS the user (over_limit) that
+# continuing will drop older context; if the user sends anyway, it keeps the most
+# recent messages whose token sum fills this fraction of MAX_CONTEXT_TOKENS (plus
+# the system prompt + first user message as anchors) and drops the middle wholesale
+# — no lossy one-line summary, just an honest, user-acknowledged cut. 0.5 leaves
+# headroom under the 0.8 water line so the next few turns don't immediately re-trip.
+OVER_LIMIT_KEEP_FRACTION = 0.5
 MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold (chars, hard cap)
 # When output exceeds MAX_OUTPUT_CHARS we keep the HEAD and the TAIL (the tail
 # often holds grep hits / the error / the final summary line) and drop the
