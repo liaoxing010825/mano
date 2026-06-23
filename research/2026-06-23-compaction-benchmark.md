@@ -1,0 +1,99 @@
+# Compaction / Memory Benchmark：四维度评测 + 首次 M50 基线
+
+- **Date**: 2026-06-23 GMT+8
+- **Author**: 廖星 (DESKTOP-EUALFEF)
+- **Status**: verified
+- **Related**: `research/2026-06-17-compaction-amnesia-micro-compact.md`（micro-compact 修复原文）、
+  代码 `benchmark/compaction/`、结果 `benchmark/results/compaction/20260623-121007.json`、commit `804a2ca`
+
+## 背景 / 动机
+
+`2026-06-17-compaction-amnesia-micro-compact.md` 修复了一次真实失忆事故(旧 `compact()` 把中段历史
+压成一行只含工具名的摘要 → compaction 后代词追问失去指代对象 → 全盘瞎搜),引入 `micro_compact()`
+作为第一道防线。但那次修复**只有一次性手工重放验证**,没有可重复跑的回归基准。
+
+本工作把它变成可重复、规则判分(无 LLM judge)的基准,并扩展到 compaction 相关的 4 个维度,在端侧
+M50(qwen3.6-35b-a3b)上跑出首个真实基线。
+
+## 方法
+
+代码 `benchmark/compaction/`,沿用现有约定(cases=纯 dict;oracle 从 `data/` 现读现算、case 写符号
+不写数字;结果落 `results/compaction/<ts>.json`)。四维度按 case 的 `kind` 分发到不同执行器:
+
+| 维度 | kind | 测什么 | 需 LLM |
+|------|------|--------|--------|
+| 失忆 | `amnesia` | 合成"取数+追问"历史 → 施加 micro/full/none 压缩 → 代词追问,看是否记得指代对象 | 是 |
+| 健壮性 | `robustness` | 退化输入(全 tool / 1M token user / 孤儿 tool / 空 list …)下 `micro_compact`/`compact` 不崩、API 合法、幂等、压缩后落到阈值内 | 否(纯函数,秒级,CI 门禁) |
+| 长上下文 | `long_context` | 同一 needle 注入 0/中/高三档无关金融上下文,看能力是否退化。high 档停 0.75<0.8 不触 compaction,隔离"长上下文"与"压缩" | 是 |
+| 跨 session 记忆 | `memory` | 写 profile 到隔离临时目录(不碰真实 `~/.mano-alto/memory`)→ 新建 Conversation 读 memory → 问需依赖 profile 的问题 | 是 |
+
+**失忆维度两条触发路径**:`direct`(直接对 `convo.messages` 调纯函数,变量干净)+ `threshold`(调低
+`MAX_CONTEXT_TOKENS` 让 `send()` 真实触发压缩,验证生产路径)。后者用自适应 ceiling 卡在 post-micro
+与 pre-micro 之间,确保 micro 真触发且足够、不升级到 full;为此合成历史里放了真实体量的 bulky tool
+dump(整段 CSV)在 recent-6 窗口之外。
+
+**判分原语**:复用 `end2end/check.py` 的 num/any/all/none/either;新增 compaction 专属断言
+`trace_no_global_scan`(盲搜=失忆征兆)、`api_valid`、`tool_fields_complete`、`idempotent`、
+`under_context_budget`(压缩后必须落到阈值内)。
+
+**复现命令**(端侧):
+```bash
+python mock/setup_mock.py                                          # 一次性
+ANTHROPIC_API_KEY=local PYTHONIOENCODING=utf-8 \
+  python benchmark/compaction/run.py --backend stick              # 全部 14 case
+# 纯函数维度零 LLM、秒级,可单独跑作 CI:
+python benchmark/compaction/run.py --dimension robustness
+```
+M50 daemon 见 `run-on-stick.md`(`http://127.0.0.1:8000`,key 任意非空)。
+
+## 结果
+
+端侧 M50(qwen3.6-35b-a3b)首次基线 **10/14**(`results/compaction/20260623-121007.json`):
+
+| 维度 | 通过 | 备注 |
+|------|------|------|
+| robustness | **7/8** | huge_user 如实 FAIL(见下) |
+| amnesia | **2/2** | 完美复刻 research §5 对照表 |
+| long_context | **0/2** | 真红:模型长上下文下失能(见下) |
+| memory | **2/2** | profile 注入遵守 + 跨 session 隔离无泄漏 |
+
+**① 失忆对照表(amnesia)—— 验证 micro-compact 修复有效:**
+```
+am01_pronoun_target   none=1.0✓  micro=1.0✓  full=0.0✓  threshold=1.0✓
+am02_password_recall             micro=1.0✓  full=0.0✓  threshold=1.0✓
+```
+- `micro`/`none` 记得指代对象("第一只"=茅台收盘价、密码 `HY2026dd!`),`full` 全部失忆——正是 §5 机制。
+- `threshold`(真实 `send()` 触发)trace:am01 pre=13442 → 触发 → micro 清到 10399、**未升级 full**,
+  即生产路径与纯函数路径结论一致。证明修复在真实 loop 里也成立。
+
+**② 长上下文退化(long_context)—— 一个值得注意的真实发现,Δ=1.0:**
+```
+lc01_needle_close   none=1.0 mid=1.0 high=0.0  Δ=1.0 (budget 0.3) -> FAIL
+lc02_needle_roe     none=1.0           high=0.0  Δ=1.0 (budget 0.3) -> FAIL
+```
+- high 档(~19k token 无关上下文,**仍在压缩线以下、未触发 compaction**)模型准确率从 1.0 崩到 0.0。
+- 机制(看答案):none/mid 时模型正常**调 wind skill 取数**得 1587.71 / 33.12%;high 时模型
+  **停止用工具、把上下文里的无关数据当成唯一数据源**,回答"参考数据里没有茅台 600519,无法回答"。
+- 性质:**诚实(没编造),但能力明显下降**。这是端侧 35B 在长上下文下 tool-use 被抑制的真实弱点。
+
+**③ 健壮性(robustness)—— huge_user 如实 FAIL:**
+```
+edge02_huge_user  XX under_context_budget: STILL OVER MAX_CONTEXT_TOKENS (600057 > 30000)
+```
+- 单条 1M token user:micro 只清 tool 结果、compact 只保留首条 user,**都压不动**。
+- 早期版本曾把它归入 `known_limit` 特殊桶(不算 pass 不算 fail),被否决并移除——benchmark 必须如实
+  反映失败,藏进特殊桶会让优化时看不到、漏改。现在它出现在失败列表里;将来加"超大单条消息截断"
+  后会自动翻绿,反成修复有效的证明。
+
+## 结论 / Action Items
+
+- **结论**:micro-compact 修复在端侧真实模型上验证有效(amnesia 2/2,direct+threshold 双路径一致);
+  benchmark 已可作回归锚点,改 compaction 代码后重跑即见数字升降。
+- **新发现(待优化)**:端侧 35B 在 ~19k 无关上下文下会**停止 tool-use、锚定 in-context 数据** →
+  长上下文能力 Δ=1.0 崩塌。这是独立于 compaction 的真实弱点,值得单开方向研究(prompt 强化 tool-use?
+  长上下文下主动重申任务?)。
+- **缺口(待优化)**:compaction 无法处理单条超大消息(1M token user)。可加"超大单条消息截断/外置"
+  路径,届时 `edge02_huge_user` 翻绿验证。
+- **CI**:robustness 维度零 LLM、秒级,建议接入 CI,每次改 compaction 先跑它。
+- **原则**(本次确立,已写入跨会话记忆):benchmark 遵循真实结果,失败如实 FAIL,绝不设粉饰桶——
+  目的是找不足来优化,藏起来的失败 = 永不被修的漏洞。

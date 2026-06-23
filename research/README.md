@@ -83,3 +83,4 @@ research/
 | 2026-06-17 | [compaction-amnesia-micro-compact](2026-06-17-compaction-amnesia-micro-compact.md) | hanning (mac) |
 | 2026-06-18 | [ondevice-fetch-and-cua-design](2026-06-18-ondevice-fetch-and-cua-design.md) | hanning (mac) |
 | 2026-06-18 | [minimal-setup-analysis](2026-06-18-minimal-setup-analysis.md) | Claude (DESKTOP-7AEHFER) |
+| 2026-06-23 | [compaction-benchmark](2026-06-23-compaction-benchmark.md) | 廖星 (DESKTOP-EUALFEF) |
