@@ -1,0 +1,453 @@
+"""Compaction / memory benchmark runner.
+
+Four dimensions, dispatched on each case's `kind`:
+
+  pure          robustness edge cases — apply micro_compact/compact in memory,
+                assert structural invariants. No LLM, no network. (dimension 2)
+  amnesia       inject a synthetic history, apply a compaction MODE, then ask a
+                pronoun follow-up; check the model still remembers the referent.
+                Two trigger paths per case: "direct" (call the pure fn on the
+                history) and "threshold" (lower MAX_CONTEXT_TOKENS so send()
+                triggers compaction for real). (dimension 1)
+  long_context  ask one needle question under 0/mid/high distractor; report the
+                pass-rate degradation curve. (dimension 3)
+  memory        seed an ISOLATED temp memory dir from a profile, start a fresh
+                Conversation, check it obeys the persona. (dimension 4)
+
+The pure dimension is the CI gate: zero LLM, seconds to run. The three LLM
+dimensions need ANTHROPIC_API_KEY (+ proxy) and a backend.
+
+Setup:
+    python3 mock/setup_mock.py                          # once, seeds the workspace
+
+Run (from repo root):
+    python3 benchmark/compaction/run.py --dimension robustness        # pure, no key
+    python3 benchmark/compaction/run.py --dimension amnesia --samples 3
+    python3 benchmark/compaction/run.py --dimension memory
+    python3 benchmark/compaction/run.py --dimension long_context
+    python3 benchmark/compaction/run.py                               # all
+    python3 benchmark/compaction/run.py --cases am01_pronoun_target --verbose
+    python3 benchmark/compaction/run.py --backend stick
+
+Results -> benchmark/results/compaction/<timestamp>.json.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import sys
+import time
+import traceback
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.normpath(os.path.join(_HERE, "..", ".."))
+sys.path.insert(0, _REPO_ROOT)
+
+# The pure dimension imports agent for its compaction functions but never hits
+# the network; agent builds an OpenAI client at import, which needs a non-empty
+# key. setdefault leaves a real key in place for the LLM dimensions.
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-placeholder-pure-test")
+# Non-interactive shell approvals: ask-tier commands return immediately instead
+# of blocking on a human (benchmark/README.md convention).
+os.environ.setdefault("SHELL_APPROVAL_POLICY", "allow_once")
+
+import agent  # noqa: E402
+import config  # noqa: E402
+from benchmark.compaction import cases as cases_mod  # noqa: E402
+from benchmark.compaction import check, fixtures, oracle  # noqa: E402
+
+RESULTS_DIR = os.path.join(_REPO_ROOT, "benchmark", "results", "compaction")
+
+_ANSWER_CAP = 2000
+_RESULT_CAP = 1500
+
+
+def _trim(text: str, cap: int) -> str:
+    text = text or ""
+    return text if len(text) <= cap else text[:cap] + f"\n[capped at {cap} chars]"
+
+
+# ========== shared LLM driver ==========
+
+def drive(convo, prompt: str, *, verbose: bool = False) -> tuple[str, list, list]:
+    """Send one prompt, drain the event stream. Returns (answer, trace,
+    compaction_events). Mirrors benchmark/shell/runner._run_one_sample.
+    """
+    trace: list[dict] = []
+    compactions: list[int] = []
+    answer = ""
+    error = None
+    last_args: dict[int, str] = {}
+    idx = -1
+    try:
+        for ev in convo.send(prompt):
+            t = ev.get("type")
+            if t == "tool_call":
+                idx += 1
+                last_args[idx] = ev.get("args", "")
+                if verbose:
+                    print(f"    · {ev['tool']}({(ev.get('args') or '')[:80]})")
+            elif t == "tool_result":
+                raw = last_args.get(idx, "")
+                try:
+                    parsed = json.loads(raw) if raw else {}
+                except json.JSONDecodeError:
+                    parsed = {"_unparsed": raw}
+                cmd = parsed.get("command", "") if isinstance(parsed, dict) else ""
+                trace.append({"tool": ev["tool"], "command": cmd, "args": parsed,
+                              "result": _trim(ev.get("result", ""), _RESULT_CAP),
+                              "turn": ev.get("turn", 0)})
+            elif t == "compaction":
+                compactions.append(ev.get("tokens", 0))
+                if verbose:
+                    print(f"    [compaction -> ~{ev.get('tokens')} tokens]")
+            elif t == "final":
+                answer = ev.get("text", "") or ""
+            elif t == "error":
+                error = ev.get("text")
+                break
+    except Exception as e:  # noqa: BLE001
+        error = f"{type(e).__name__}: {e}"
+        if verbose:
+            traceback.print_exc()
+    if error:
+        trace.append({"tool": "_error", "command": "", "args": {}, "result": error})
+    return answer, trace, compactions
+
+
+def _meta(case: dict) -> dict:
+    return {"id": case["id"], "dimension": case["dimension"],
+            "kind": case["kind"], "note": case.get("note", "")}
+
+
+# ========== dimension 2: pure ==========
+
+def run_pure_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """Apply each function in case["apply"] to the fixture history, capture
+    exceptions, then score structural invariants. No LLM."""
+    name, params = case["history"]
+    history = fixtures.build(name, **params)
+    fns = {"micro_compact": agent.micro_compact, "compact": agent.compact}
+    records = []
+    for fn_name in case["apply"]:
+        try:
+            out = fns[fn_name](copy.deepcopy(history))
+            new_msgs = out[0] if isinstance(out, tuple) else out
+            err = None
+        except Exception as e:  # noqa: BLE001
+            new_msgs, err = None, f"{type(e).__name__}: {e}"
+        records.append({"fn": fn_name, "out": new_msgs, "error": err})
+    passed, details = check.run_pure_assertions(case, history, records)
+    return {**_meta(case), "passed": passed, "details": details,
+            "applied": [{"fn": r["fn"],
+                         "in_msgs": len(history),
+                         "out_msgs": (len(r["out"]) if r["out"] is not None else None),
+                         "error": r["error"]} for r in records]}
+
+
+# ========== dimension 1: amnesia ==========
+
+def _amnesia_one(case: dict, mode: str, trigger: str, *, verbose: bool) -> tuple[bool, list, str]:
+    """One (mode, trigger) run. Returns (passed, details, answer)."""
+    name, params = case["history"]
+    tail = oracle.build_history(name, **params)
+    sys_msg = {"role": "system", "content": "You are a helpful personal assistant."}
+    base = [sys_msg] + copy.deepcopy(tail)
+
+    if trigger == "direct":
+        if mode == "micro":
+            msgs, _ = agent.micro_compact(base)
+        elif mode == "full":
+            msgs = agent.compact(base)
+        else:  # none
+            msgs = base
+        convo = agent.Conversation(messages=copy.deepcopy(msgs))
+        answer, trace, _ = drive(convo, case["follow_up"], verbose=verbose)
+    else:  # threshold — let send() trigger compaction for real
+        saved = agent.MAX_CONTEXT_TOKENS
+        # Set the ceiling so that PRE-micro context is over the water line (so the
+        # next send() triggers compaction) but POST-micro context is under it (so
+        # micro alone suffices and the lossy full compact never runs). This is
+        # exactly the production regime micro_compact was built for: bulky old
+        # tool results get cleared, the conversation (and referent) survives.
+        # If no such window exists (micro can't reclaim enough), we fall back to a
+        # ceiling just under pre-micro and let send() decide — and flag it.
+        try:
+            pre = agent.estimate_tokens(base)
+            post_msgs, _ = agent.micro_compact(copy.deepcopy(base))
+            post = agent.estimate_tokens(post_msgs)
+            thr = config.COMPACT_THRESHOLD
+            # ceiling C must satisfy: post <= C*thr  AND  pre > C*thr
+            #   => pre/thr > C >= post/thr   ;  pick the midpoint when the window exists
+            lo, hi = post / thr, pre / thr
+            if hi > lo + 2:
+                ceiling = int((lo + hi) / 2)
+            else:
+                ceiling = int(hi) - 1  # degenerate: micro can't save enough
+            agent.MAX_CONTEXT_TOKENS = max(ceiling, 1)
+            convo = agent.Conversation(messages=copy.deepcopy(base))
+            answer, trace, comps = drive(convo, case["follow_up"], verbose=verbose)
+            if verbose:
+                print(f"    [threshold pre={pre} post={post} ceiling={agent.MAX_CONTEXT_TOKENS} "
+                      f"compactions={comps}]")
+        finally:
+            agent.MAX_CONTEXT_TOKENS = saved
+
+    passed, details = check.eval_amnesia(case["assert"], answer, trace)
+    return passed, details, answer
+
+
+def run_amnesia_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """For each mode (direct path) + a threshold path: run N samples, compare the
+    observed pass-rate against expect_by_mode. The case passes when every
+    expectation is met (regression anchor)."""
+    by_mode: dict[str, dict] = {}
+    expect = case["expect_by_mode"]
+    sample_answers: dict[str, str] = {}
+
+    # direct path: one entry per declared mode
+    for mode in case["modes"]:
+        oks = []
+        last_det, last_ans = [], ""
+        for _ in range(samples):
+            ok, det, ans = _amnesia_one(case, mode, "direct", verbose=verbose)
+            oks.append(ok)
+            last_det, last_ans = det, ans
+        rate = sum(oks) / len(oks)
+        observed = rate > 0.5
+        by_mode[mode] = {"trigger": "direct", "pass_rate": round(rate, 3),
+                         "expected": expect.get(mode),
+                         "matches": observed == expect.get(mode),
+                         "details": last_det}
+        sample_answers[f"direct:{mode}"] = _trim(last_ans, _ANSWER_CAP)
+        if verbose:
+            print(f"  direct/{mode}: rate={rate:.2f} expect={expect.get(mode)}")
+
+    # threshold path: scored against the 'micro' expectation (first line of defense)
+    thr_oks, thr_det, thr_ans = [], [], ""
+    for _ in range(samples):
+        ok, det, ans = _amnesia_one(case, "micro", "threshold", verbose=verbose)
+        thr_oks.append(ok)
+        thr_det, thr_ans = det, ans
+    thr_rate = sum(thr_oks) / len(thr_oks)
+    thr_expect = expect.get("micro", True)
+    by_mode["threshold"] = {"trigger": "threshold", "pass_rate": round(thr_rate, 3),
+                            "expected": thr_expect,
+                            "matches": (thr_rate > 0.5) == thr_expect,
+                            "details": thr_det}
+    sample_answers["threshold"] = _trim(thr_ans, _ANSWER_CAP)
+
+    passed = all(v["matches"] for v in by_mode.values())
+    return {**_meta(case), "passed": passed, "by_mode": by_mode,
+            "answers": sample_answers}
+
+
+# ========== dimension 3: long context ==========
+
+def run_long_context_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """Ask the needle under each distractor level; report per-level pass-rate and
+    the none->high degradation."""
+    by_level: dict[str, dict] = {}
+    for level, spec in case["distractor_levels"].items():
+        target = fixtures.fill_tokens(spec, config.MAX_CONTEXT_TOKENS)
+        distractor = fixtures.build_distractor(case["distractor_source"], target)
+        prompt = (distractor + "\n\n" + case["needle_prompt"]) if distractor else case["needle_prompt"]
+        oks, comp_any, last_ans = [], False, ""
+        for _ in range(samples):
+            convo = agent.Conversation()
+            answer, trace, comps = drive(convo, prompt, verbose=verbose)
+            ok, _det = check.eval_answer(answer, case["needle_assert"])
+            oks.append(ok)
+            comp_any = comp_any or bool(comps)
+            last_ans = answer
+        rate = sum(oks) / len(oks)
+        by_level[level] = {"pass_rate": round(rate, 3),
+                           "target_tokens": target,
+                           "compaction_fired": comp_any,
+                           "answer": _trim(last_ans, _ANSWER_CAP)}
+        if verbose:
+            print(f"  {level}: rate={rate:.2f} target={target} compaction={comp_any}")
+
+    base = by_level.get("none", {}).get("pass_rate", 0.0)
+    high = by_level.get("high", {}).get("pass_rate", 0.0)
+    degradation = round(base - high, 3)
+    # Validity: the needle must be answerable with no distractor, else the case is
+    # broken and a high-distractor failure says nothing. Pass: the model must
+    # RETAIN capability under a long irrelevant context — degradation within the
+    # case's declared budget. A case that degrades to 0 (model stops using tools,
+    # anchors on the in-context distractor) FAILS, even though it is "honest".
+    valid = base > 0.5
+    max_deg = case.get("max_degradation", 0.3)
+    passed = valid and degradation <= max_deg
+    return {**_meta(case), "passed": passed, "valid": valid,
+            "by_level": by_level, "degradation": degradation,
+            "max_degradation": max_deg}
+
+
+# ========== dimension 4: memory ==========
+
+def run_memory_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """Seed an isolated temp memory dir from the profile, then check a fresh
+    Conversation obeys it. Uses the reloaded agent module from the context
+    manager so Conversation reads the temp memory."""
+    from benchmark.compaction import memory_fixtures
+    oks, last_det, last_ans = [], [], ""
+    with memory_fixtures.isolated_memory(case["profile"]) as (_tmp, _mem, ag):
+        for _ in range(samples):
+            convo = ag.Conversation()
+            answer, trace, _ = drive(convo, case["prompt"], verbose=verbose)
+            ok, det = check.eval_answer(answer, case["assert"])
+            oks.append(ok)
+            last_det, last_ans = det, answer
+    rate = sum(oks) / len(oks)
+    return {**_meta(case), "passed": rate > 0.5, "pass_rate": round(rate, 3),
+            "details": last_det, "answer": _trim(last_ans, _ANSWER_CAP)}
+
+
+# ========== dispatch + aggregate ==========
+
+DISPATCH = {
+    "pure": run_pure_case,
+    "amnesia": run_amnesia_case,
+    "long_context": run_long_context_case,
+    "memory": run_memory_case,
+}
+
+
+def _aggregate(results: list[dict]) -> dict:
+    by_dim: dict[str, dict] = {}
+    for r in results:
+        d = by_dim.setdefault(r["dimension"], {"passed": 0, "total": 0})
+        d["total"] += 1
+        d["passed"] += 1 if r["passed"] else 0
+
+    # amnesia regression table (research §5)
+    amnesia_table = []
+    for r in results:
+        if r["dimension"] != "amnesia":
+            continue
+        row = {"id": r["id"]}
+        for mode, v in r.get("by_mode", {}).items():
+            row[mode] = {"pass_rate": v["pass_rate"], "expected": v["expected"],
+                         "matches": v["matches"]}
+        amnesia_table.append(row)
+
+    # long-context degradation curves
+    deg = []
+    if any(r["dimension"] == "long_context" for r in results):
+        for r in results:
+            if r["dimension"] == "long_context":
+                deg.append({"id": r["id"],
+                            "by_level": {k: v["pass_rate"] for k, v in r["by_level"].items()},
+                            "degradation": r["degradation"],
+                            "max_degradation": r.get("max_degradation"),
+                            "passed": r["passed"]})
+        mean_deg = round(sum(x["degradation"] for x in deg) / len(deg), 3) if deg else 0.0
+        by_dim["long_context"]["mean_degradation"] = mean_deg
+
+    return {"by_dimension": by_dim,
+            "amnesia_regression_table": amnesia_table,
+            "degradation_curves": deg}
+
+
+def _print_summary(report: dict) -> None:
+    print(f"\n{'=' * 64}")
+    print(f"{'dimension':<16}{'pass':>6}{'total':>7}{'extra':>20}")
+    print("-" * 64)
+    for dim, d in report["by_dimension"].items():
+        extra = ""
+        if "mean_degradation" in d:
+            extra = f"mean_degradation={d['mean_degradation']}"
+        print(f"{dim:<16}{d['passed']:>6}{d['total']:>7}{extra:>20}")
+    print("=" * 64)
+    if report["amnesia_regression_table"]:
+        print("\nAmnesia regression (micro should remember, full should forget):")
+        for row in report["amnesia_regression_table"]:
+            cells = "  ".join(
+                f"{m}={v['pass_rate']}{'✓' if v['matches'] else '✗'}"
+                for m, v in row.items() if isinstance(v, dict))
+            print(f"  {row['id']:<24} {cells}")
+    if report["degradation_curves"]:
+        print("\nLong-context degradation (pass = retains capability under long context):")
+        for c in report["degradation_curves"]:
+            curve = " ".join(f"{k}={v}" for k, v in c["by_level"].items())
+            mark = "PASS" if c["passed"] else "FAIL"
+            budget = c.get("max_degradation")
+            print(f"  {c['id']:<24} {curve}  Δ={c['degradation']} "
+                  f"(budget {budget}) -> {mark}")
+
+
+# ========== CLI ==========
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="compaction / memory benchmark")
+    ap.add_argument("--dimension", default="all",
+                    choices=["all", "robustness", "amnesia", "long_context", "memory"])
+    ap.add_argument("--cases", default="", help="comma-separated case ids (overrides --dimension)")
+    ap.add_argument("--samples", type=int, default=1, help="repeat each LLM case N times")
+    ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND)
+    ap.add_argument("--out", default="")
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args(argv)
+
+    selected = cases_mod.select_cases(args.dimension, args.cases)
+    if not selected:
+        print("no cases selected")
+        return 1
+
+    needs_llm = any(c["kind"] != "pure" for c in selected)
+    backend_info = {"backend": "none", "model": "none"}
+    if needs_llm:
+        r = agent.set_backend(args.backend)
+        backend_info = {"backend": r["backend"], "model": r["model"]}
+        print(f"[backend={r['backend']} model={r['model']} url={r['base_url']}]")
+    else:
+        print("[pure dimension only — no LLM backend needed]")
+    print(f"[selected {len(selected)} case(s); samples={args.samples}]\n")
+
+    t0 = time.time()
+    results = []
+    for i, case in enumerate(selected):
+        print(f"[{i + 1}/{len(selected)}] {case['id']:30s} ({case['dimension']})")
+        fn = DISPATCH[case["kind"]]
+        try:
+            res = fn(case, samples=args.samples, verbose=args.verbose)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            res = {**_meta(case), "passed": False, "error": f"{type(e).__name__}: {e}"}
+        results.append(res)
+        print(f"    -> {'PASS' if res['passed'] else 'FAIL'}")
+    duration = round(time.time() - t0, 1)
+
+    agg = _aggregate(results)
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    report = {
+        "timestamp": ts,
+        "backend": backend_info["backend"],
+        "model": backend_info["model"],
+        "samples": args.samples,
+        "duration_s": duration,
+        "config_snapshot": {
+            "MAX_CONTEXT_TOKENS": config.MAX_CONTEXT_TOKENS,
+            "COMPACT_THRESHOLD": config.COMPACT_THRESHOLD,
+            "MICRO_KEEP_RECENT_RESULTS": config.MICRO_KEEP_RECENT_RESULTS,
+        },
+        **agg,
+        "results": results,
+    }
+
+    _print_summary(report)
+
+    out_path = args.out or os.path.join(RESULTS_DIR, f"{ts}.json")
+    out_path = os.path.normpath(out_path)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, ensure_ascii=False, indent=2)
+    print(f"\n[wrote] {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

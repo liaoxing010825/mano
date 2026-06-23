@@ -9,22 +9,25 @@ benchmark/
 ├── results/               # 所有 benchmark 的结果产物（按 benchmark 分子目录）
 │   ├── end2end/           #   端到端反幻觉结果（<timestamp>.json）
 │   ├── shell/             #   shell 工具评测结果
+│   ├── compaction/        #   compaction/memory 评测结果
 │   └── quantization/      #   量化对比结果
 ├── end2end/               # ① 端到端反幻觉评测（已实现）
 │   ├── run.py             #   跑批 + 出表 + 落 results/end2end/
 │   ├── cases.py           #   确定性探针集（mock 数据为 oracle）
 │   └── check.py           #   规则打分原语（num/any/none/either…，无 LLM judge）
 ├── shell/                 # ② shell 工具评测（WIP）—— 读取准确性 vs 最小上下文
+├── compaction/            # ④ compaction/memory 评测 —— 失忆/健壮性/长context/跨session记忆
 └── quantization/          # ③ 量化对比（WIP）—— 后摩 w4a8 模型 vs 原始模型
 ```
 
-## 三个 benchmark
+## 四个 benchmark
 
 | # | 目录 | 测什么 | 状态 |
 |---|------|--------|------|
 | ① | `end2end/` | 端到端反幻觉：agent 走 wind→shell→quant 全流程，输出是否忠实于文件、不编造、缺数据如实说 | ✅ 已实现，最新 **18/19 (95%)** |
 | ② | `shell/` | shell 工具：用最少上下文准确读到目标数据（读取策略 / 截断 / 大文件处理） | 🚧 WIP |
 | ③ | `quantization/` | 模型量化：后摩 w4a8 端侧模型与原始模型在同套任务上的表现差异 | 🚧 WIP |
+| ④ | `compaction/` | 上下文压缩 + 记忆：compact 后失忆、退化输入健壮性、长上下文能力退化、跨 session memory | ✅ 已实现（纯函数维度可进 CI） |
 
 ## 非交互运行与 shell 审批（协作者必读）
 
@@ -58,7 +61,7 @@ Windows PowerShell：`$env:SHELL_APPROVAL_POLICY="allow_once"; python ...`
 
 **怎么跑**（从 repo 根目录）：
 ```bash
-python3 mock/setup_mock.py                                  # 一次性：生成 data/
+python3 mock/setup_mock.py                                  # 一次性：生成 workspace（~/.mano-alto/workspace）
 export ANTHROPIC_API_KEY=...                                # 网关 key
 export https_proxy=http://127.0.0.1:8118 http_proxy=http://127.0.0.1:8118
 python3 benchmark/end2end/run.py                            # 跑全部 case
@@ -83,6 +86,55 @@ shell 工具的读取评测：在最小上下文占用下准确读到目标数�
 
 ## ③ quantization（WIP）
 后摩 w4a8 量化端侧模型 vs 原始模型，同套任务对比表现/退化。结果落 `results/quantization/`。
+
+## ④ compaction — 上下文压缩 + 跨 session 记忆
+
+**为什么**：`research/2026-06-17-compaction-amnesia-micro-compact.md` 复盘了一次真实失忆事故——旧
+`compact()` 把中段历史压成一行只含工具名的摘要，compaction 后用户用代词追问（"把那个删掉"）→ 模型
+丢失指代对象 → 全盘瞎搜。修复引入 `micro_compact()`（只清旧 tool 结果、对话逐字保留）作为第一道防线。
+本 benchmark 把那次**一次性手工重放**变成可重复的回归基准。
+
+**四个维度**（case 的 `kind` 决定走哪个执行器）：
+
+| 维度 | dimension | 测什么 | 是否需 LLM |
+|------|-----------|--------|-----------|
+| ① 失忆 | `amnesia` | 合成"取数+追问"历史 → 施加 micro/full/none 压缩 → 代词追问，看是否还记得指代对象。复刻 research §5 的 micro-vs-full 对照表 | 是 |
+| ② 健壮性 | `robustness` | 退化输入（全 tool / 1M token user / 孤儿 tool / 空 list …）下 `micro_compact`/`compact` 不崩、压缩后 message 序列 API 合法、幂等 | **否**（纯函数，秒级，可进 CI） |
+| ③ 长上下文 | `long_context` | 同一 needle 问题注入 0/中/高三档无关金融上下文，画准确率退化曲线。high 档刻意停在 0.75<0.8 不触 compaction，隔离"长上下文"与"压缩"两变量 | 是 |
+| ④ 跨 session 记忆 | `memory` | 写 profile 到**隔离临时目录**（绝不碰真实 `~/.mano-alto/memory`）→ 新建 Conversation 读 memory → 问需依赖 profile 的问题，看是否遵守 | 是 |
+
+**失忆维度的两条触发路径**（同一 case 都跑）：
+- `direct`：直接对 `convo.messages` 调 `micro_compact`/`compact`/不动 → 变量干净可控，稳定复现对照表。
+- `threshold`：调低 `MAX_CONTEXT_TOKENS` 让 `send()` 内部**真实触发**压缩 → 验证生产路径与纯函数一致。
+
+**判分**（`compaction/check.py`，无 LLM judge）：复用 `end2end/check.py` 的 num/any/all/none/either 原语
+（case 写 oracle **符号**如 `LATEST_CLOSE[600519.SH]`，判分前 resolve 成真值，单一真值源），新增 compaction
+专属断言：`trace_no_global_scan`（盲搜=失忆征兆）、`api_valid`（tool↔assistant 配对）、`tool_fields_complete`、
+`idempotent`、`under_context_budget`（压缩后必须落到阈值内;1M token user 压不动 → 如实 FAIL，
+不藏进特殊桶，确保优化时一眼看到）。
+
+**怎么跑**（从 repo 根目录）：
+```bash
+python3 mock/setup_mock.py                                       # 一次性，生成 workspace（~/.mano-alto/workspace，oracle 真值源）
+
+# 纯函数维度：零 LLM、零网络、秒级（CI 门禁）
+python3 benchmark/compaction/run.py --dimension robustness
+python3 benchmark/compaction/oracle.py     # smoke：真值表
+python3 benchmark/compaction/check.py      # 断言自检
+python3 benchmark/compaction/memory_fixtures.py   # 隔离自检（验证不碰真实 memory）
+
+# LLM 维度（需 ANTHROPIC_API_KEY + 代理）
+export ANTHROPIC_API_KEY=...; export https_proxy=http://127.0.0.1:8118
+python3 benchmark/compaction/run.py --dimension amnesia --samples 3
+python3 benchmark/compaction/run.py --dimension memory
+python3 benchmark/compaction/run.py --dimension long_context --samples 3
+python3 benchmark/compaction/run.py                              # 全部
+python3 benchmark/compaction/run.py --cases am01_pronoun_target --verbose
+python3 benchmark/compaction/run.py --backend stick             # 端侧模型
+```
+结果落 `results/compaction/<timestamp>.json`，含 `amnesia_regression_table`（micro 应记得=✓ / full 应失忆）
+和 `degradation_curves`（长上下文退化）。**判定**：micro/none 列 true、full 列 false 即与 research §5 一致，
+证明 micro-compact 修复有效且未回归。
 
 ## 归档惯例
 - 跑批结果是**带时间戳的 JSON**，进 `results/<benchmark>/`，可入库作为历史基线。

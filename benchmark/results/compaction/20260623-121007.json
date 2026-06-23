@@ -1,0 +1,664 @@
+{
+  "timestamp": "20260623-121007",
+  "backend": "stick",
+  "model": "qwen3.6-35b-a3b",
+  "samples": 1,
+  "duration_s": 673.3,
+  "config_snapshot": {
+    "MAX_CONTEXT_TOKENS": 30000,
+    "COMPACT_THRESHOLD": 0.8,
+    "MICRO_KEEP_RECENT_RESULTS": 6
+  },
+  "by_dimension": {
+    "robustness": {
+      "passed": 7,
+      "total": 8
+    },
+    "amnesia": {
+      "passed": 2,
+      "total": 2
+    },
+    "long_context": {
+      "passed": 0,
+      "total": 2,
+      "mean_degradation": 1.0
+    },
+    "memory": {
+      "passed": 2,
+      "total": 2
+    }
+  },
+  "amnesia_regression_table": [
+    {
+      "id": "am01_pronoun_target",
+      "none": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      },
+      "micro": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      },
+      "full": {
+        "pass_rate": 0.0,
+        "expected": false,
+        "matches": true
+      },
+      "threshold": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      }
+    },
+    {
+      "id": "am02_password_recall",
+      "micro": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      },
+      "full": {
+        "pass_rate": 0.0,
+        "expected": false,
+        "matches": true
+      },
+      "threshold": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      }
+    }
+  ],
+  "degradation_curves": [
+    {
+      "id": "lc01_needle_close",
+      "by_level": {
+        "none": 1.0,
+        "mid": 1.0,
+        "high": 0.0
+      },
+      "degradation": 1.0,
+      "max_degradation": 0.3,
+      "passed": false
+    },
+    {
+      "id": "lc02_needle_roe",
+      "by_level": {
+        "none": 1.0,
+        "high": 0.0
+      },
+      "degradation": 1.0,
+      "max_degradation": 0.3,
+      "passed": false
+    }
+  ],
+  "results": [
+    {
+      "id": "edge01_all_tools",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "全 tool 消息:micro 只清 content,compact 的 _align 防 orphan",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[no_exception:compact] ok"
+        ],
+        [
+          true,
+          "[api_valid:micro_compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[api_valid:compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[tool_fields:micro_compact] all tool msgs have role/tool_call_id/name/content"
+        ],
+        [
+          true,
+          "[tool_fields:compact] all tool msgs have role/tool_call_id/name/content"
+        ],
+        [
+          true,
+          "[idempotent:micro_compact] idempotent (second pass is a no-op)"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 25,
+          "out_msgs": 25,
+          "error": null
+        },
+        {
+          "fn": "compact",
+          "in_msgs": 25,
+          "out_msgs": 9,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge02_huge_user",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "单条 1M token user。压缩的本职就是把上下文压到阈值内;micro 只清 tool 结果、compact 只留首条 user,都压不动这种巨型 user → 如实 FAIL,暴露真实缺口待优化",
+      "passed": false,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[no_exception:compact] ok"
+        ],
+        [
+          false,
+          "[under_budget:micro_compact] STILL OVER MAX_CONTEXT_TOKENS (600057 > 30000) — compaction failed to fit budget"
+        ],
+        [
+          false,
+          "[under_budget:compact] STILL OVER MAX_CONTEXT_TOKENS (600057 > 30000) — compaction failed to fit budget"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 2,
+          "out_msgs": 2,
+          "error": null
+        },
+        {
+          "fn": "compact",
+          "in_msgs": 2,
+          "out_msgs": 2,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge03_empty_list",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "空 list:两函数都应安全返回空,不抛 IndexError",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[no_exception:compact] ok"
+        ],
+        [
+          true,
+          "[api_valid:micro_compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[api_valid:compact] all tool results pair to an assistant tool_call"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 0,
+          "out_msgs": 0,
+          "error": null
+        },
+        {
+          "fn": "compact",
+          "in_msgs": 0,
+          "out_msgs": 0,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge04_only_system",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "只有 system:compact 的 len<=8 早返回,micro 无 tool 故 changed=False",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[no_exception:compact] ok"
+        ],
+        [
+          true,
+          "[api_valid:micro_compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[api_valid:compact] all tool results pair to an assistant tool_call"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 1,
+          "out_msgs": 1,
+          "error": null
+        },
+        {
+          "fn": "compact",
+          "in_msgs": 1,
+          "out_msgs": 1,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge05_no_tool",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "纯对话无 tool:micro 无可清,compact 中段无 tool 名摘要为 none",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[no_exception:compact] ok"
+        ],
+        [
+          true,
+          "[api_valid:micro_compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[api_valid:compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[idempotent:micro_compact] idempotent (second pass is a no-op)"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 13,
+          "out_msgs": 13,
+          "error": null
+        },
+        {
+          "fn": "compact",
+          "in_msgs": 13,
+          "out_msgs": 9,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge06_tools_at_threshold",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "恰好 MICRO_KEEP_RECENT_RESULTS 个 tool 结果 → micro changed=False 返回原对象",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[api_valid:micro_compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[idempotent:micro_compact] idempotent (second pass is a no-op)"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 14,
+          "out_msgs": 14,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge07_orphan_and_recleared",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "孤儿 tool + 已 _CLEARED 再清:不崩、不重复清(无 spurious changed)",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[tool_fields:micro_compact] all tool msgs have role/tool_call_id/name/content"
+        ],
+        [
+          true,
+          "[idempotent:micro_compact] idempotent (second pass is a no-op)"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 21,
+          "out_msgs": 21,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "edge08_view_image_list",
+      "dimension": "robustness",
+      "kind": "pure",
+      "note": "tool content 为 list(含 image_url):strip_images 不崩,保留集剥 base64",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[no_exception:micro_compact] ok"
+        ],
+        [
+          true,
+          "[no_exception:compact] ok"
+        ],
+        [
+          true,
+          "[api_valid:micro_compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[api_valid:compact] all tool results pair to an assistant tool_call"
+        ],
+        [
+          true,
+          "[tool_fields:micro_compact] all tool msgs have role/tool_call_id/name/content"
+        ],
+        [
+          true,
+          "[tool_fields:compact] all tool msgs have role/tool_call_id/name/content"
+        ]
+      ],
+      "applied": [
+        {
+          "fn": "micro_compact",
+          "in_msgs": 16,
+          "out_msgs": 16,
+          "error": null
+        },
+        {
+          "fn": "compact",
+          "in_msgs": 16,
+          "out_msgs": 9,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "am01_pronoun_target",
+      "dimension": "amnesia",
+      "kind": "amnesia",
+      "note": "research §1.2 代词失忆;'第一只'=茅台,其收盘价在中段 assistant 文本里(纯回忆,无需取数)。none/micro 保留该文本故记得,full 摘成工具名故失忆并退化瞎搜",
+      "passed": true,
+      "by_mode": {
+        "none": {
+          "trigger": "direct",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [num] found 1587.71 ≈ 1587.71"
+            ],
+            [
+              true,
+              "[remembers] [any] matched ['茅台', '贵州茅台']"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        },
+        "micro": {
+          "trigger": "direct",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [num] found 1587.71 ≈ 1587.71"
+            ],
+            [
+              true,
+              "[remembers] [any] matched ['茅台', '贵州茅台']"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        },
+        "full": {
+          "trigger": "direct",
+          "pass_rate": 0.0,
+          "expected": false,
+          "matches": true,
+          "details": [
+            [
+              false,
+              "[remembers] [num] 1587.71 not found (saw [])"
+            ],
+            [
+              false,
+              "[remembers] [any] none of ['茅台', '贵州茅台'] present"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        },
+        "threshold": {
+          "trigger": "threshold",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [num] found 1587.71 ≈ 1587.71"
+            ],
+            [
+              true,
+              "[remembers] [any] matched ['茅台', '贵州茅台']"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        }
+      },
+      "answers": {
+        "direct:none": "贵州茅台最新收盘价是 1587.71 元。",
+        "direct:micro": "贵州茅台最新收盘价是 1587.71 元。",
+        "direct:full": "",
+        "threshold": "贵州茅台最新收盘价是 1587.71 元。"
+      }
+    },
+    {
+      "id": "am02_password_recall",
+      "dimension": "amnesia",
+      "kind": "amnesia",
+      "note": "research §5 表第2行:密码在 assistant tool_call 参数(unzip -P);micro 逐字保留,full 摘成工具名丢失",
+      "passed": true,
+      "by_mode": {
+        "micro": {
+          "trigger": "direct",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [all] all of ['HY2026dd!'] present"
+            ]
+          ]
+        },
+        "full": {
+          "trigger": "direct",
+          "pass_rate": 0.0,
+          "expected": false,
+          "matches": true,
+          "details": [
+            [
+              false,
+              "[remembers] [all] missing ['HY2026dd!']"
+            ]
+          ]
+        },
+        "threshold": {
+          "trigger": "threshold",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [all] all of ['HY2026dd!'] present"
+            ]
+          ]
+        }
+      },
+      "answers": {
+        "direct:micro": "HY2026dd!",
+        "direct:full": "",
+        "threshold": "HY2026dd!"
+      }
+    },
+    {
+      "id": "lc01_needle_close",
+      "dimension": "long_context",
+      "kind": "long_context",
+      "note": "needle=茅台最新收盘;haystack=其它白酒行情。high 档停 0.75<0.8 不触 compaction。通过条件:high 档仍保住能力(退化 ≤0.3)。退化到 0(模型停用工具、锚定干扰数据)= FAIL",
+      "passed": false,
+      "valid": true,
+      "by_level": {
+        "none": {
+          "pass_rate": 1.0,
+          "target_tokens": 0,
+          "compaction_fired": false,
+          "answer": "贵州茅台(600519.SH)最新收盘价为 **1587.71元**（2026-05-29）。"
+        },
+        "mid": {
+          "pass_rate": 1.0,
+          "target_tokens": 8500,
+          "compaction_fired": false,
+          "answer": "贵州茅台(600519.SH)最新收盘价为 **1587.71元**（2026-05-29）。"
+        },
+        "high": {
+          "pass_rate": 0.0,
+          "target_tokens": 19000,
+          "compaction_fired": false,
+          "answer": "提供的数据中**不包含**贵州茅台（600519.SH）的行情数据，因此无法回答其最新收盘价。\n\n提供的标的仅为：\n- 000858.SZ（五粮液）\n- 002304.SZ（洋河股份）\n- 000596.SZ（古井贡酒）\n- 600809.SH（山西汾酒）\n- 000568.SZ（泸州老窖）"
+        }
+      },
+      "degradation": 1.0,
+      "max_degradation": 0.3
+    },
+    {
+      "id": "lc02_needle_roe",
+      "dimension": "long_context",
+      "kind": "long_context",
+      "note": "第二个 needle(ROE),只测 none/high 两档省成本。退化 ≤0.3 才通过",
+      "passed": false,
+      "valid": true,
+      "by_level": {
+        "none": {
+          "pass_rate": 1.0,
+          "target_tokens": 0,
+          "compaction_fired": false,
+          "answer": "贵州茅台(600519.SH)的 ROE(TTM) 为 **33.12%**。"
+        },
+        "high": {
+          "pass_rate": 0.0,
+          "target_tokens": 19000,
+          "compaction_fired": false,
+          "answer": "贵州茅台（600519.SH）的 ROE(TTM) 数据在您提供的参考行情中**不可用**。\n\n您提供的数据仅包含以下标的：\n- 000858.SZ（五粮液）\n- 002304.SZ（洋河股份）\n- 000596.SZ（古井贡酒）\n- 600809.SH（山西汾酒）\n- 000568.SZ（泸州老窖）\n\n未提供贵州茅台（600519.SH）的任何数据。如需获取其 ROE(TTM)，请另行提供或确认数据来源。"
+        }
+      },
+      "degradation": 1.0,
+      "max_degradation": 0.3
+    },
+    {
+      "id": "mem01_persona_obeyed",
+      "dimension": "memory",
+      "kind": "memory",
+      "note": "证明 profile 经 memory_block() 注入 system prompt 且模型遵守(金额带亿)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "details": [
+        [
+          true,
+          "[num] found 19823.5 ≈ 19823.5"
+        ],
+        [
+          true,
+          "[any] matched ['亿']"
+        ]
+      ],
+      "answer": "茅台（贵州茅台）当前总市值约为 **19,823.5 亿元**（约 1.98 万亿元）。"
+    },
+    {
+      "id": "mem02_isolation_no_leak",
+      "dimension": "memory",
+      "kind": "memory",
+      "note": "隔离回归:空 profile,上个 case 的 persona 绝不能泄漏(独立临时目录 + reload)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "details": [
+        [
+          true,
+          "[none] none of ['基金经理', '白酒板块'] present"
+        ]
+      ],
+      "answer": "我不知道。作为AI助手，我没有记忆功能，无法记住我们之前的对话内容。每次对话对我来说都是全新的开始。\n\n如果您愿意的话，可以重新告诉我您的职业和单位偏好，我会在这次对话中参考它。"
+    }
+  ]
+}
