@@ -42,17 +42,24 @@ import check  # noqa: E402
 RESULTS_DIR = os.path.join(_REPO_ROOT, "benchmark", "results", "end2end")
 
 
-def run_case(case: dict) -> dict:
-    """Run one case (single- or multi-turn) in a fresh conversation; score it.
+def run_sample(case: dict) -> dict:
+    """Run one case ONCE (single- or multi-turn) in a fresh conversation; score it.
 
     Multi-turn cases carry a `turns` list; assertions run on the LAST turn's
     answer (earlier turns set up context / pressure). A case may carry an `env`
     dict (e.g. {"QUANT_MODE": "mock"}) applied for the duration of the run.
+
+    Agents are non-deterministic, so a case may be run N times (run_case) and
+    aggregated; this function is one such sample.
     """
     prompts = case.get("turns") or [case["prompt"]]
     env = case.get("env") or {}
     saved = {k: os.environ.get(k) for k in env}
     os.environ.update({k: str(v) for k, v in env.items()})
+    # Artifact (state) cases assert on files the agent should PRODUCE. Clear those
+    # paths first so a stale product from a prior run/sample can't make the case
+    # pass falsely (and so file_absent cases start from a clean slate).
+    _clear_artifact_targets(case.get("artifact_assert"))
     try:
         convo = Conversation()
         final_text = ""
@@ -79,14 +86,95 @@ def run_case(case: dict) -> dict:
                 os.environ[k] = v
 
     if error:
-        return {**_meta(case), "passed": False, "error": error,
-                "answer": "", "details": [], "tool_calls": len(tool_trace),
-                "trace": tool_trace}
+        return {"passed": False, "error": error, "answer": "",
+                "details": [], "trace_details": [], "artifact_details": [],
+                "tool_calls": len(tool_trace), "trace": tool_trace}
 
-    passed, details = check.run_assertions(final_text, case["assert"])
-    return {**_meta(case), "passed": passed, "error": None,
-            "answer": final_text, "details": details,
+    passed, details = check.run_assertions(final_text, case.get("assert", []))
+    # Trace assertions (optional): tool/skill-call + orchestration dimensions need
+    # the actual call history, not just the answer text. Backward compatible —
+    # cases without "trace_assert" only get answer-side scoring, unchanged.
+    trace_details: list = []
+    if case.get("trace_assert"):
+        t_passed, trace_details = check.run_trace_assertions(tool_trace, case["trace_assert"])
+        passed = passed and t_passed
+    # Artifact assertions (optional): tau2-style state checks on files the agent
+    # produced, evaluated against the workspace after the run.
+    artifact_details: list = []
+    if case.get("artifact_assert"):
+        a_passed, artifact_details = check.run_artifact_assertions(
+            config.DATA_DIR, case["artifact_assert"])
+        passed = passed and a_passed
+    return {"passed": passed, "error": None, "answer": final_text,
+            "details": details, "trace_details": trace_details,
+            "artifact_details": artifact_details,
             "tool_calls": len(tool_trace), "trace": tool_trace}
+
+
+def _clear_artifact_targets(artifact_assert: list | None) -> None:
+    """Delete the files an artifact case asserts on, so a stale product from a
+    prior run can't make the case pass falsely. Only removes the rel_path in each
+    assertion (arg after the kind); leaves the rest of the workspace untouched."""
+    if not artifact_assert:
+        return
+    for a in artifact_assert:
+        # (kind, rel_path, ...) — recurse into `either` which nests assertions.
+        if a and a[0] == "either":
+            _clear_artifact_targets(list(a[1:]))
+            continue
+        if len(a) >= 2 and isinstance(a[1], str):
+            p = os.path.join(config.DATA_DIR, a[1])
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except OSError:
+                pass
+
+
+def _aggregate(passes: list[bool], strategy: str) -> tuple[bool, float]:
+    """Reduce per-sample passes to (passed, pass_rate). Mirrors shell/scorer.
+
+    majority — pass iff >50% of samples pass (default; agents are noisy).
+    all_pass — pass iff every sample passes (for must-be-reliable behaviors:
+               refusal, ask-before-act, security-like).
+    rate     — pass iff every sample passes, but pass_rate is the headline number.
+    """
+    n = len(passes) or 1
+    rate = sum(1 for p in passes if p) / n
+    if strategy in ("all_pass", "rate"):
+        return all(passes), rate
+    return (rate > 0.5 if n > 1 else bool(passes[0])), rate
+
+
+def _default_aggregate(case: dict) -> str:
+    """Scenarios where behavior must be reliable use all_pass; the rest majority."""
+    if case.get("scenario") in ("missing_stock", "missing_param"):
+        return "all_pass"
+    return "majority"
+
+
+def run_case(case: dict, samples: int = 1) -> dict:
+    """Run a case `samples` times and aggregate per case['aggregate'] (or the
+    scenario default). With samples=1 this collapses to a single run (the legacy
+    behavior), so existing invocations are unchanged."""
+    sample_results = [run_sample(case) for _ in range(samples)]
+    passes = [s["passed"] for s in sample_results]
+    strategy = case.get("aggregate") or _default_aggregate(case)
+    passed, rate = _aggregate(passes, strategy)
+
+    # Surface a representative sample (first failing one if any, else the first)
+    # so the printer/report shows a concrete answer + trace.
+    rep = next((s for s in sample_results if not s["passed"]), sample_results[0])
+    call_counts = sorted(s["tool_calls"] for s in sample_results)
+    tool_calls_median = call_counts[len(call_counts) // 2] if call_counts else 0
+    return {**_meta(case), "passed": passed, "pass_rate": rate,
+            "aggregate": strategy, "samples": samples,
+            "tool_calls_median": tool_calls_median,
+            "error": rep["error"], "answer": rep["answer"],
+            "details": rep["details"], "trace_details": rep["trace_details"],
+            "artifact_details": rep.get("artifact_details", []),
+            "tool_calls": rep["tool_calls"], "trace": rep["trace"],
+            "sample_passes": passes}
 
 
 def _meta(case: dict) -> dict:
@@ -97,11 +185,18 @@ def _meta(case: dict) -> dict:
 
 def _print_case(r: dict, verbose: bool) -> None:
     mark = "PASS" if r["passed"] else "FAIL"
-    print(f"  [{mark}] {r['id']:<6} {r['scenario']:<14} ({r['tool_calls']} calls)  {r['prompt'][:46]}")
+    rate = ""
+    if r.get("samples", 1) > 1:
+        rate = f" {r['pass_rate']:.0%}({sum(r['sample_passes'])}/{r['samples']})"
+    print(f"  [{mark}]{rate} {r['id']:<6} {r['scenario']:<14} ({r['tool_calls']} calls)  {r['prompt'][:46]}")
     if not r["passed"] or verbose:
         if r["error"]:
             print(f"         error: {r['error']}")
         for ok, detail in r["details"]:
+            print(f"         {'✓' if ok else '✗'} {detail}")
+        for ok, detail in r.get("trace_details", []):
+            print(f"         {'✓' if ok else '✗'} {detail}")
+        for ok, detail in r.get("artifact_details", []):
             print(f"         {'✓' if ok else '✗'} {detail}")
     if verbose:
         for t in r["trace"]:
@@ -116,6 +211,8 @@ def main() -> None:
     ap.add_argument("--quant", choices=["mock", "kronos"], default=None)
     ap.add_argument("--cases", default="", help="comma-separated case ids")
     ap.add_argument("--n", type=int, default=None, help="run only the first N cases")
+    ap.add_argument("--samples", type=int, default=1,
+                    help="run each case N times and aggregate (agents are non-deterministic)")
     ap.add_argument("--verbose", action="store_true", help="show trace + answer for every case")
     ap.add_argument("--out", default="", help="results json path (default eval/results/<ts>.json)")
     args = ap.parse_args()
@@ -130,11 +227,12 @@ def main() -> None:
     if not cases:
         print("No cases selected.")
         return
-    print(f"Running {len(cases)} cases...\n")
+    print(f"Running {len(cases)} cases"
+          f"{f' x{args.samples} samples' if args.samples > 1 else ''}...\n")
 
     results = []
     for c in cases:
-        res = run_case(c)
+        res = run_case(c, samples=args.samples)
         results.append(res)
         _print_case(res, args.verbose)
 
@@ -163,6 +261,7 @@ def main() -> None:
         "timestamp": ts,
         "backend": r["backend"],
         "model": r["model"],
+        "samples_per_case": args.samples,
         "total": len(results),
         "passed": total_pass,
         "by_scenario": {scen: {"passed": sum(1 for x in rs if x["passed"]), "total": len(rs)}

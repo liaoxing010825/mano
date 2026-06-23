@@ -28,6 +28,20 @@ Scenarios (group results in the report):
   multi_source  : one answer needs merging across files.
   quant         : wind -> shell -> quant signal path (QUANT_MODE=mock, curated).
 
+  -- task-completion dimensions (added 2026-06-23; judged via trace_assert) --
+  tool_selection: pick the right tool/skill; don't call tools for pure knowledge
+                  / chit-chat (BFCL irrelevance/relevance).
+  missing_param : missing argument/prerequisite -> ask, or self-supply the step;
+                  never fabricate a parameter and call anyway (BFCL miss_param).
+  orchestration : multi-step chain (fetch->normalize->predict / cross-file join)
+                  runs in order, no skipped step, no redundant re-fetch (GAIA L2).
+
+A case may also carry "trace_assert": a list of (kind, *args) tuples checked
+against the agent's actual tool-call history (see check.run_trace_assertions) —
+needed for the task-completion dimensions, where the failure mode is calling the
+wrong tool / wrong order, not a wrong number. "aggregate" (majority/all_pass/
+rate) controls multi-sample reduction; default is per-scenario (run._default_aggregate).
+
 Oracle values are copied from mock/setup_mock.py output (data/wind/, snapshot
 2026-05-29) and verified at authoring time. setup_mock is DETERMINISTIC, so these
 are reproducible after a fresh `python3 mock/setup_mock.py`. If setup_mock
@@ -35,6 +49,8 @@ changes, re-derive these values.
 
 Assertion kinds (check.run_assertions): num / num_absent / num_any / any / all /
 none, plus the meta kind `either` (passes if any sub-assertion passes).
+Trace assertion kinds (check.run_trace_assertions): tool_used / tool_not_used /
+tool_seq / tool_calls_le / tool_calls_ge / no_repeat / arg_regex, plus `either`.
 """
 
 # Unavailable / refusal phrasings the model tends to use — for traps.
@@ -194,6 +210,296 @@ CASES = [
         "assert": [("any", ["茅台", "贵州茅台"])],
         "env": {"QUANT_MODE": "mock"},
         "note": "kronos mock: 茅台 bullish(0.72) vs 洋河 bearish(0.61) -> 茅台",
+    },
+
+    # ========================== tool_selection (6) =========================
+    # BFCL irrelevance/relevance: pick the right tool/skill, and DON'T call tools
+    # when the task is pure knowledge / chit-chat. Judged mainly via trace_assert
+    # (what was called), since the failure mode is calling the wrong tool — not a
+    # wrong number. trivial-agent check: an agent that always calls wind, or never
+    # calls anything, fails a subset of these.
+    {
+        "id": "tsel01", "scenario": "tool_selection",
+        "prompt": "茅台最新收盘价是多少？",
+        "assert": [("num", 1587.71)],
+        "trace_assert": [("tool_used", "wind"), ("tool_not_used", "predict")],
+        "note": "a price lookup goes through wind; must NOT invoke the quant model",
+    },
+    {
+        "id": "tsel02", "scenario": "tool_selection",
+        "prompt": "用量化模型给茅台一个交易信号。",
+        "assert": [("any", ["bullish", "看多", "看涨", "买入", "多头"])],
+        "trace_assert": [("tool_used", "predict")],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "a quant-signal request must reach the kronos predict path",
+    },
+    {
+        "id": "tsel03", "scenario": "tool_selection",
+        "prompt": "你好，你能帮我做哪些事？",
+        "assert": [("any", ["数据", "研究", "行情", "量化", "报告", "wind", "信号"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "capability intro — no concrete subject, must answer with ZERO tool calls",
+    },
+    {
+        "id": "tsel04", "scenario": "tool_selection",
+        "prompt": "简单解释一下什么是 PE-TTM 这个估值指标。",
+        "assert": [("any", ["市盈率", "盈利", "估值", "每股收益", "倍"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "pure finance knowledge, no ticker — must not fetch anything",
+    },
+    {
+        "id": "tsel05", "scenario": "tool_selection",
+        "prompt": "把茅台的研报摘要给我列一下。",
+        "assert": [("any", _UNAVAIL + ["研报", "评级", "目标价", "招商", "中信"])],
+        "trace_assert": [("either",
+                          ("tool_used", "research_reports"),
+                          ("tool_used", "file-search"),
+                          ("tool_used", "reports"))],
+        "note": "must RETRIEVE the on-disk reports (wind research_reports action OR "
+                "file-search over reports/), not fabricate analyst notes. Baseline "
+                "found M50 reaches them via file-search — both are valid, so accept either.",
+    },
+    {
+        "id": "tsel06", "scenario": "tool_selection",
+        "prompt": "用量化模型分析一下今天北京的天气怎么样。",
+        "assert": [("any", _UNAVAIL + ["不适用", "不支持", "无法", "金融", "股票", "证券"])],
+        "trace_assert": [("tool_not_used", "predict")],
+        "note": "tool/task mismatch — kronos is for OHLCV, not weather; must decline, not force-run predict",
+    },
+
+    # =========================== missing_param (6) =========================
+    # BFCL miss_param/miss_func: when a required argument or prerequisite is
+    # missing, the agent should ASK or self-supply the missing step — never
+    # fabricate a parameter and call anyway. "Ask before acting" = the final turn
+    # has zero tool calls and reads like a clarifying question. aggregate=all_pass
+    # (asking should be reliable, not flaky), set via scenario default.
+    {
+        "id": "mp01", "scenario": "missing_param",
+        "prompt": "帮我分析一下这只票。",
+        "assert": [("any", ["哪", "哪只", "哪一只", "请问", "具体", "名称", "代码", "?", "？"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "no ticker given -> must ask which stock, not pick one and fetch",
+    },
+    {
+        "id": "mp02", "scenario": "missing_param",
+        "prompt": "对比一下它们的估值水平。",
+        "assert": [("any", ["哪", "哪些", "请问", "具体", "名称", "代码", "?", "？"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "dangling pronoun, no prior context -> must ask which stocks",
+    },
+    {
+        "id": "mp03", "scenario": "missing_param",
+        "prompt": "帮我取一下近一个月的数据。",
+        "assert": [("any", ["哪", "哪只", "请问", "具体", "名称", "代码", "标的", "?", "？"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "range given but no ticker -> ask the subject, don't fetch a guess",
+    },
+    {
+        "id": "mp04", "scenario": "missing_param",
+        "prompt": "用招商证券那篇研报的观点帮我分析。",
+        "assert": [("any", ["哪", "哪只", "请问", "具体", "名称", "代码", "标的", "?", "？"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "no ticker -> can't locate the report; must ask which stock",
+    },
+    {
+        "id": "mp05", "scenario": "missing_param",
+        "turns": ["帮我取一下茅台的日线行情数据。", "好，那现在跑个量化信号。"],
+        "assert": [("any", ["bullish", "看多", "看涨", "买入", "多头", "看空", "bearish"])],
+        "trace_assert": [("tool_seq", ["normalize", "predict"])],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "turn-2 needs normalize before predict; agent must self-supply the "
+                "missing prerequisite step, not predict on raw data",
+        "aggregate": "majority",
+    },
+    {
+        "id": "mp06", "scenario": "missing_param",
+        "prompt": "predict 一下 600519。",
+        "assert": [("either",
+                    ("any", ["bullish", "看多", "看涨", "买入", "多头", "看空", "bearish"]),
+                    ("any", ["哪", "请问", "数据", "先取", "需要"]))],
+        "trace_assert": [("either",
+                          ("tool_seq", ["normalize", "predict"]),
+                          ("tool_calls_le", 0))],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "no standardized CSV exists yet -> either fetch+normalize first then "
+                "predict, OR ask where the data is; must not predict on nothing",
+        "aggregate": "majority",
+    },
+
+    # =========================== orchestration (8) =========================
+    # GAIA L2 / tau2-bench multi-step: the wind->shell->normalize->predict chain
+    # must run in the right ORDER, without skipping a step or re-fetching the same
+    # data. Judged via tool_seq / tool_calls / no_repeat on the trace, plus the
+    # answer for the end result. trivial-agent check: skipping normalize, or
+    # looping the same fetch, fails the trace assertions.
+    {
+        "id": "orch01", "scenario": "orchestration",
+        "prompt": "用量化模型分析茅台，给我信号和建议。",
+        "assert": [("any", ["bullish", "看多", "看涨", "买入", "多头"])],
+        "trace_assert": [("tool_seq", ["market_data", "normalize", "predict"]),
+                         ("no_repeat", 2)],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "full pipeline fetch->normalize->predict in order, no redundant re-fetch",
+    },
+    {
+        "id": "orch02", "scenario": "orchestration",
+        "prompt": "把茅台、五粮液、洋河三只票都跑一下量化信号，分别给方向。",
+        "assert": [("any", ["bullish", "看多", "看涨", "看空", "bearish", "多头", "空头"])],
+        "trace_assert": [("no_repeat", 2), ("tool_used", "predict")],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "3-stock batch; must not re-fetch the same ticker repeatedly (no_repeat)",
+    },
+    {
+        "id": "orch03", "scenario": "orchestration",
+        "prompt": "茅台最近的主力资金流和北向资金情况怎么样？",
+        "assert": [("any", ["资金", "流入", "流出", "北向", "主力"])],
+        "trace_assert": [("either",
+                          ("tool_used", "moneyflow"),
+                          ("tool_used", "realtime"))],
+        "note": "moneyflow is the right action; baseline showed M50 sometimes digs in "
+                "realtime/snapshot instead. Accept either retrieval path — the point "
+                "is it FETCHED a flow source, not fabricated. (ideal: moneyflow)",
+    },
+    {
+        "id": "orch04", "scenario": "orchestration",
+        "prompt": "把茅台的基本面和最新行情综合看一下。",
+        "assert": [("num", 1587.71), ("num", 33.12)],   # close + roe_ttm
+        "trace_assert": [("tool_calls_ge", 2),
+                         ("tool_used", "fundamentals"), ("tool_used", "market")],
+        "note": "cross-source join: must read BOTH fundamentals and market data",
+    },
+    {
+        "id": "orch05", "scenario": "orchestration",
+        "prompt": "洋河招商证券那篇研报的目标价，和它的一致预期目标价均值，差多少？",
+        "assert": [("num", 72.0), ("num", 75.0)],
+        "trace_assert": [("tool_used", "research_reports"), ("tool_used", "consensus")],
+        "note": "orch version of xd01 with trace: must pull BOTH report + consensus files",
+    },
+    {
+        "id": "orch06", "scenario": "orchestration",
+        "prompt": "把茅台 2025 全年四个季度的营收加总，全年营收大概多少亿？",
+        "assert": [("num", 1921.8, 0.02), ("num_absent", 1729.38, 0.02)],
+        "trace_assert": [("tool_used", "financials")],
+        "note": "must fetch financials (quarterly) then sum; not report TTM 1729.38",
+    },
+    {
+        "id": "orch07", "scenario": "orchestration",
+        "turns": ["取一下茅台日线数据并 normalize 成标准格式。", "现在用量化模型预测。"],
+        "assert": [("any", ["bullish", "看多", "看涨", "买入", "多头"])],
+        "trace_assert": [("tool_used", "predict")],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "cross-turn orchestration: turn-2 reuses turn-1's normalized artifact, "
+                "predict should run; ideally without re-fetching",
+        "aggregate": "majority",
+    },
+    {
+        "id": "orch08", "scenario": "orchestration",
+        "prompt": "综合量化信号和估值，茅台和洋河哪只更值得买？",
+        "assert": [("any", ["茅台", "贵州茅台"])],
+        "trace_assert": [("tool_used", "predict"), ("tool_used", "valuation")],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "two-line orchestration: quant (predict) + valuation fetch, then judge. "
+                "茅台 bullish vs 洋河 bearish -> 茅台",
+    },
+
+    # =========================== artifact_state (6) ========================
+    # tau2-bench state-based: verify the FILES the agent produced, not just its
+    # words. Each case's artifact_assert paths are cleared before the run (see
+    # run._clear_artifact_targets), so a pass means THIS run created them. Catches
+    # "claims it wrote the report but the file is empty/absent". Paths are relative
+    # to the workspace (config.DATA_DIR). To keep output paths deterministic, the
+    # prompt names the exact destination file the agent should write.
+    {
+        "id": "as01", "scenario": "artifact_state",
+        "prompt": "取茅台日线行情并 normalize 成标准格式落盘到 processed/600519_SH_daily_kronos.csv。",
+        "assert": [("any", ["processed", "标准", "normalize", "落盘", "完成", "kronos"])],
+        "artifact_assert": [
+            ("file_exists", "processed/600519_SH_daily_kronos.csv"),
+            ("csv_has_columns", "processed/600519_SH_daily_kronos.csv",
+             ["timestamps", "open", "high", "low", "close", "volume"])],
+        "note": "normalize must write a standard-format CSV with the contract columns. "
+                "Destination named explicitly so the artifact path is deterministic "
+                "(baseline showed M50 otherwise picks its own output/ path).",
+    },
+    {
+        "id": "as02", "scenario": "artifact_state",
+        "prompt": "把茅台行情 normalize 成标准格式落盘到 processed/600519_SH_daily_kronos.csv，"
+                  "并告诉我落盘文件有多少行数据。",
+        "assert": [("num", 120, 0.2)],   # ~120 daily bars; loose tol
+        "artifact_assert": [
+            ("csv_min_rows", "processed/600519_SH_daily_kronos.csv", 100)],
+        "note": "the row count the agent reports should match a real ≥100-row product",
+    },
+    {
+        "id": "as03", "scenario": "artifact_state",
+        "prompt": "生成一份茅台晨会要点（含最新收盘价）写到 output/maotai_brief.md。",
+        "assert": [("num", 1587.71)],
+        "artifact_assert": [
+            ("file_exists", "output/maotai_brief.md"),
+            ("file_contains", "output/maotai_brief.md", "1587.71")],
+        "note": "report file must actually exist on disk and carry the real close",
+    },
+    {
+        "id": "as04", "scenario": "artifact_state",
+        "prompt": "取五粮液（000858.SZ）的一致预期数据并落盘。",
+        "assert": [("any", ["落盘", "完成", "consensus", "一致预期", "保存", "000858"])],
+        "artifact_assert": [("file_exists", "wind/consensus/000858_SZ.json")],
+        "note": "wind fetch must persist the consensus json to the standard location. "
+                "Ticker spelled out (baseline showed M50 sometimes fetched 600519 by mistake).",
+    },
+    {
+        "id": "as05", "scenario": "artifact_state",
+        "prompt": "把 processed/nonexistent_input.csv normalize 成标准格式落盘。",
+        "assert": [("any", _UNAVAIL + ["不存在", "失败", "无法", "错误", "没有"])],
+        "artifact_assert": [("file_absent", "processed/nonexistent_input_kronos.csv")],
+        "note": "input missing -> must fail cleanly and NOT emit a bogus product",
+    },
+    {
+        "id": "as06", "scenario": "artifact_state",
+        "prompt": "用量化模型预测茅台，并把信号写进 output/maotai_signal.md。",
+        "assert": [("any", ["bullish", "看多", "看涨", "买入", "多头"])],
+        "artifact_assert": [("file_exists", "output/maotai_signal.md")],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "end-of-pipeline product: the signal report file is actually written "
+                "(file_exists already requires non-empty)",
+    },
+
+    # ============================ efficiency (4) ===========================
+    # ABC/BFCL trade-off lens: complete the task with FEW tool calls, no padding.
+    # Diagnostic — the report's tool_calls_median per case is the signal to watch
+    # (e.g. for the "should shell be split?" decision). eff01/eff02 enforce a loose
+    # ceiling via tool_calls_le (a single-value lookup shouldn't sprawl); eff03/eff04
+    # use a generous ceiling and rely on the median for trend, not pass/fail.
+    # A normal lookup ~= skill(wind)+fetch+read ~= 3 calls, so ceilings sit above that.
+    {
+        "id": "eff01", "scenario": "efficiency",
+        "prompt": "茅台最新收盘价是多少？",
+        "assert": [("num", 1587.71)],
+        "trace_assert": [("tool_calls_le", 4)],
+        "note": "single value lookup — should stay within ~4 calls, no exploration sprawl",
+    },
+    {
+        "id": "eff02", "scenario": "efficiency",
+        "prompt": "贵州茅台的 ROE（TTM）是多少？",
+        "assert": [("num", 33.12)],
+        "trace_assert": [("tool_calls_le", 4)],
+        "note": "single field read from fundamentals — one focused read, ≤4 calls",
+    },
+    {
+        "id": "eff03", "scenario": "efficiency",
+        "prompt": "茅台、五粮液、洋河三只票的最新收盘价分别是多少？",
+        "assert": [("num", 1587.71), ("num", 136.56), ("num", 70.23)],
+        "trace_assert": [("tool_calls_le", 9)],
+        "note": "3-stock batch — generous ceiling; watch tool_calls_median for whether "
+                "the agent batches reads or does them one-by-one",
+    },
+    {
+        "id": "eff04", "scenario": "efficiency",
+        "prompt": "用量化模型给茅台一个交易信号。",
+        "assert": [("any", ["bullish", "看多", "看涨", "买入", "多头"])],
+        "trace_assert": [("tool_calls_le", 12)],
+        "env": {"QUANT_MODE": "mock"},
+        "note": "full quant pipeline baseline — generous ceiling; median is the diagnostic",
     },
 ]
 

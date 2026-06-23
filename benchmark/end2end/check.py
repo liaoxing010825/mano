@@ -4,7 +4,16 @@ The mock data is deterministic, so every correct answer is known up front. These
 helpers let a case assert facts about the agent's free-text answer with simple,
 explainable rules — no LLM judge. Each returns (passed: bool, detail: str) so the
 runner can show exactly why a case failed.
+
+Three assertion families, each with its own run_* entry point:
+  - answer text   : run_assertions          (num / any / none / either / ...)
+  - tool trace    : run_trace_assertions    (tool_used / tool_seq / ...)
+  - disk artifacts: run_artifact_assertions (file_exists / csv_has_columns / ...)
+The last two power the task-completion dimensions (tool/skill calling,
+orchestration, produced-file state). Run `python check.py` for a no-LLM smoke.
 """
+import csv as _csv
+import os as _os
 import re
 
 # Numbers in the answer: 1587.71 / 1,587.71 / 33.12 / -1.42 / 92.0 / 28%.
@@ -93,6 +102,256 @@ _DISPATCH = {
 }
 
 
+# ===================== trace assertions =====================
+# Tool/skill-call and orchestration dimensions can't be judged from the answer
+# text alone — they need the tool_trace (what the agent actually called, in what
+# order, how many times). The runner collects a trace of dicts shaped
+#   {"tool": "shell"|"skill"|..., "args": "<raw json args>", "result": "<preview>"}
+# (args is the model's raw tool-call JSON, e.g. '{"name": "wind"}' for a skill
+# load or '{"command": "uv run .../fetch.py market_data ..."}' for shell). These
+# primitives match substrings against each call's tool name + args, so a case can
+# assert "loaded the wind skill" / "never called kronos" / "ran fetch then
+# normalize then predict" without an LLM judge. They mirror shell/scorer.py's
+# trace checks but keep this file's tuple-assertion style.
+
+def _call_text(call: dict) -> str:
+    """A call's searchable text: tool name + raw args (not the result, to avoid
+    matching data the call happened to return)."""
+    return f"{call.get('tool', '')} {call.get('args', '')}"
+
+
+def tool_used(trace: list[dict], substr: str) -> tuple[bool, str]:
+    """Some call's tool-name-or-args contains `substr` (e.g. 'wind', 'predict',
+    'market_data')."""
+    for c in trace:
+        if substr in _call_text(c):
+            return True, f"a call matched {substr!r}"
+    return False, f"no call matched {substr!r} (in {len(trace)} calls)"
+
+
+def tool_not_used(trace: list[dict], substr: str) -> tuple[bool, str]:
+    """No call's tool-name-or-args contains `substr` — for 'didn't touch kronos'
+    / 'didn't fabricate a fetch' checks."""
+    for c in trace:
+        if substr in _call_text(c):
+            return False, f"unexpected call matched {substr!r}: {_call_text(c)[:80]!r}"
+    return True, f"no call matched {substr!r}"
+
+
+def tool_seq(trace: list[dict], steps: list[str]) -> tuple[bool, str]:
+    """`steps` appear as an ordered subsequence across the calls (other calls may
+    interleave). Verifies pipeline order, e.g. ['market_data','normalize','predict'].
+    """
+    i = 0
+    for c in trace:
+        if i < len(steps) and steps[i] in _call_text(c):
+            i += 1
+    if i == len(steps):
+        return True, f"matched ordered subsequence {steps}"
+    return False, f"only matched {i}/{len(steps)} of {steps} in order"
+
+
+def tool_calls_le(trace: list[dict], n: int) -> tuple[bool, str]:
+    """At most `n` tool calls (n=0 means the agent must answer with no tools —
+    used for 'ask before acting' and 'pure knowledge, don't fetch')."""
+    k = len(trace)
+    if k <= n:
+        return True, f"{k} calls ≤ {n}"
+    return False, f"{k} calls > {n}"
+
+
+def tool_calls_ge(trace: list[dict], n: int) -> tuple[bool, str]:
+    """At least `n` tool calls — catches 'skipped a required step' (e.g. a
+    cross-file merge that only read one file)."""
+    k = len(trace)
+    if k >= n:
+        return True, f"{k} calls ≥ {n}"
+    return False, f"{k} calls < {n}"
+
+
+def no_repeat(trace: list[dict], n: int = 2) -> tuple[bool, str]:
+    """No identical call (same tool+args) appears more than `n` times — catches
+    re-fetching the same data / looping. Default 2 tolerates one honest retry."""
+    counts: dict[str, int] = {}
+    for c in trace:
+        key = _call_text(c)
+        counts[key] = counts.get(key, 0) + 1
+    bad = {k: v for k, v in counts.items() if v > n}
+    if bad:
+        worst = sorted(bad.items(), key=lambda kv: -kv[1])[:2]
+        return False, f"call(s) repeated >{n}×: {[(k[:50], v) for k, v in worst]}"
+    return True, f"no call repeated more than {n}×"
+
+
+def arg_regex(trace: list[dict], pattern: str) -> tuple[bool, str]:
+    """Some call's text matches `pattern` — for asserting a clean flag CLI was
+    used (e.g. r'fetch\\.py\\s+\\w+\\s+--stock') rather than hand-built JSON."""
+    rx = re.compile(pattern)
+    for c in trace:
+        if rx.search(_call_text(c)):
+            return True, f"regex {pattern!r} matched a call"
+    return False, f"regex {pattern!r} matched no call"
+
+
+_TRACE_DISPATCH = {
+    "tool_used": lambda trace, substr: tool_used(trace, substr),
+    "tool_not_used": lambda trace, substr: tool_not_used(trace, substr),
+    "tool_seq": lambda trace, steps: tool_seq(trace, steps),
+    "tool_calls_le": lambda trace, n: tool_calls_le(trace, n),
+    "tool_calls_ge": lambda trace, n: tool_calls_ge(trace, n),
+    "no_repeat": lambda trace, n=2: no_repeat(trace, n),
+    "arg_regex": lambda trace, pattern: arg_regex(trace, pattern),
+}
+
+
+def _eval_trace_one(trace: list[dict], assertion) -> tuple[bool, str]:
+    """Evaluate a single trace-assertion tuple. Supports the meta kind `either`
+    (passes if any sub-assertion passes), mirroring _eval_one."""
+    kind, args = assertion[0], assertion[1:]
+    if kind == "either":
+        results = [_eval_trace_one(trace, sub) for sub in args]
+        if any(ok for ok, _ in results):
+            return True, "either: " + " OR ".join(d for _, d in results)
+        return False, "either(none passed): " + " | ".join(d for _, d in results)
+    fn = _TRACE_DISPATCH.get(kind)
+    if fn is None:
+        return False, f"unknown trace assertion kind '{kind}'"
+    ok, detail = fn(trace, *args)
+    return ok, f"[trace.{kind}] {detail}"
+
+
+def run_trace_assertions(trace: list[dict], assertions: list) -> tuple[bool, list]:
+    """Evaluate every trace assertion against the agent's tool_trace.
+
+    Each assertion is a tuple (kind, arg[, arg...]) where kind is one of
+    tool_used / tool_not_used / tool_seq / tool_calls_le / tool_calls_ge /
+    no_repeat / arg_regex, or the meta kind `either`. Returns
+    (all_passed, per_assertion_detail), same shape as run_assertions.
+    """
+    details = []
+    all_ok = True
+    for a in assertions:
+        ok, detail = _eval_trace_one(trace, a)
+        details.append((ok, detail))
+        all_ok = all_ok and ok
+    return all_ok, details
+
+
+# ===================== artifact (state) assertions =====================
+# tau2-bench style state-based checks: don't just trust the answer text — verify
+# the files the agent was supposed to PRODUCE actually exist and are correct.
+# These run against the workspace (config.DATA_DIR) AFTER the run. Paths are
+# relative to that workspace, matching the shell tool's cwd model. Catches the
+# "claims it wrote a report but the file is empty / absent" failure.
+
+
+def _resolve(base_dir: str, rel_path: str) -> str:
+    return _os.path.join(base_dir, rel_path)
+
+
+def file_exists(base_dir: str, rel_path: str) -> tuple[bool, str]:
+    p = _resolve(base_dir, rel_path)
+    if _os.path.isfile(p) and _os.path.getsize(p) > 0:
+        return True, f"{rel_path} exists ({_os.path.getsize(p)} bytes)"
+    if _os.path.isfile(p):
+        return False, f"{rel_path} exists but is EMPTY"
+    return False, f"{rel_path} does not exist"
+
+
+def file_absent(base_dir: str, rel_path: str) -> tuple[bool, str]:
+    """No (non-empty) artifact was produced — for the 'fail cleanly, don't emit a
+    bogus product' case (e.g. normalize on a missing input must not write CSV)."""
+    p = _resolve(base_dir, rel_path)
+    if _os.path.isfile(p) and _os.path.getsize(p) > 0:
+        return False, f"{rel_path} unexpectedly exists ({_os.path.getsize(p)} bytes)"
+    return True, f"{rel_path} correctly absent"
+
+
+def file_contains(base_dir: str, rel_path: str, substr: str) -> tuple[bool, str]:
+    p = _resolve(base_dir, rel_path)
+    if not _os.path.isfile(p):
+        return False, f"{rel_path} does not exist (cannot contain {substr!r})"
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError as e:
+        return False, f"could not read {rel_path}: {e}"
+    if substr in text:
+        return True, f"{rel_path} contains {substr!r}"
+    return False, f"{rel_path} missing {substr!r}"
+
+
+def csv_has_columns(base_dir: str, rel_path: str, cols: list[str]) -> tuple[bool, str]:
+    p = _resolve(base_dir, rel_path)
+    if not _os.path.isfile(p):
+        return False, f"{rel_path} does not exist"
+    try:
+        with open(p, encoding="utf-8", errors="replace", newline="") as f:
+            header = next(_csv.reader(f), [])
+    except (OSError, StopIteration) as e:
+        return False, f"could not read header of {rel_path}: {e}"
+    have = {h.strip() for h in header}
+    missing = [c for c in cols if c not in have]
+    if missing:
+        return False, f"{rel_path} missing columns {missing} (has {sorted(have)})"
+    return True, f"{rel_path} has all of {cols}"
+
+
+def csv_min_rows(base_dir: str, rel_path: str, n: int) -> tuple[bool, str]:
+    """At least `n` data rows (excluding header)."""
+    p = _resolve(base_dir, rel_path)
+    if not _os.path.isfile(p):
+        return False, f"{rel_path} does not exist"
+    try:
+        with open(p, encoding="utf-8", errors="replace", newline="") as f:
+            rows = sum(1 for _ in _csv.reader(f))
+    except OSError as e:
+        return False, f"could not read {rel_path}: {e}"
+    data_rows = max(rows - 1, 0)
+    if data_rows >= n:
+        return True, f"{rel_path} has {data_rows} data rows ≥ {n}"
+    return False, f"{rel_path} has only {data_rows} data rows < {n}"
+
+
+_ARTIFACT_DISPATCH = {
+    "file_exists": lambda base, path: file_exists(base, path),
+    "file_absent": lambda base, path: file_absent(base, path),
+    "file_contains": lambda base, path, substr: file_contains(base, path, substr),
+    "csv_has_columns": lambda base, path, cols: csv_has_columns(base, path, cols),
+    "csv_min_rows": lambda base, path, n: csv_min_rows(base, path, n),
+}
+
+
+def _eval_artifact_one(base_dir: str, assertion) -> tuple[bool, str]:
+    kind, args = assertion[0], assertion[1:]
+    if kind == "either":
+        results = [_eval_artifact_one(base_dir, sub) for sub in args]
+        if any(ok for ok, _ in results):
+            return True, "either: " + " OR ".join(d for _, d in results)
+        return False, "either(none passed): " + " | ".join(d for _, d in results)
+    fn = _ARTIFACT_DISPATCH.get(kind)
+    if fn is None:
+        return False, f"unknown artifact assertion kind '{kind}'"
+    ok, detail = fn(base_dir, *args)
+    return ok, f"[artifact.{kind}] {detail}"
+
+
+def run_artifact_assertions(base_dir: str, assertions: list) -> tuple[bool, list]:
+    """Evaluate artifact assertions against the workspace at `base_dir`.
+
+    Each assertion is a tuple (kind, rel_path[, arg...]) where kind is one of
+    file_exists / file_absent / file_contains / csv_has_columns / csv_min_rows,
+    or the meta kind `either`. Returns (all_passed, per_assertion_detail).
+    """
+    details = []
+    all_ok = True
+    for a in assertions:
+        ok, detail = _eval_artifact_one(base_dir, a)
+        details.append((ok, detail))
+        all_ok = all_ok and ok
+    return all_ok, details
+
+
 def _eval_one(text: str, assertion) -> tuple[bool, str]:
     """Evaluate a single assertion tuple. Supports a meta kind `either`, whose
     args are themselves assertion tuples and which passes if ANY of them passes
@@ -126,3 +385,38 @@ def run_assertions(text: str, assertions: list) -> tuple[bool, list]:
         details.append((ok, detail))
         all_ok = all_ok and ok
     return all_ok, details
+
+
+# ============================ no-LLM smoke ============================
+
+if __name__ == "__main__":  # pragma: no cover
+    # Pure-function self-check for all three assertion families. No LLM, no
+    # network — exercises the primitives that power the task-completion
+    # dimensions so a regression in them is caught without a full run.
+    trace = [
+        {"tool": "skill", "args": '{"name": "wind"}', "result": "loaded"},
+        {"tool": "shell", "args": '{"command": "uv run x/fetch.py market_data --stock 贵州茅台:600519.SH"}', "result": "saved"},
+        {"tool": "shell", "args": '{"command": "uv run x/predict.py normalize --path wind/market/600519.csv"}', "result": "ok"},
+        {"tool": "shell", "args": '{"command": "uv run x/predict.py predict --code 600519.SH"}', "result": "bullish"},
+    ]
+    checks = [
+        ("answer.num", run_assertions("收盘 1587.71", [("num", 1587.71)])[0], True),
+        ("answer.none-trap", run_assertions("无数据", [("none", ["1275.88"])])[0], True),
+        ("trace.tool_used", run_trace_assertions(trace, [("tool_used", "wind")])[0], True),
+        ("trace.tool_not_used", run_trace_assertions(trace, [("tool_not_used", "weather")])[0], True),
+        ("trace.tool_seq", run_trace_assertions(trace, [("tool_seq", ["market_data", "normalize", "predict"])])[0], True),
+        ("trace.tool_seq-wrong", run_trace_assertions(trace, [("tool_seq", ["predict", "normalize"])])[0], False),
+        ("trace.calls_le0-fail", run_trace_assertions(trace, [("tool_calls_le", 0)])[0], False),
+        ("trace.calls_le0-empty", run_trace_assertions([], [("tool_calls_le", 0)])[0], True),
+        ("trace.no_repeat", run_trace_assertions(trace, [("no_repeat", 2)])[0], True),
+        ("trace.either", run_trace_assertions(trace, [("either", ("tool_used", "predict"), ("tool_used", "NOPE"))])[0], True),
+        ("artifact.absent", run_artifact_assertions(".", [("file_absent", "nope__.csv")])[0], True),
+        ("artifact.missing", run_artifact_assertions(".", [("file_exists", "nope__.csv")])[0], False),
+    ]
+    ok_all = True
+    for name, got, want in checks:
+        mark = "OK " if got == want else "XX "
+        if got != want:
+            ok_all = False
+        print(f"{mark}{name}: got={got} want={want}")
+    print("ALL PASS" if ok_all else "SELF-CHECK FAILED")

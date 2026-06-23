@@ -66,20 +66,43 @@ export ANTHROPIC_API_KEY=...                                # 网关 key
 export https_proxy=http://127.0.0.1:8118 http_proxy=http://127.0.0.1:8118
 python3 benchmark/end2end/run.py                            # 跑全部 case
 python3 benchmark/end2end/run.py --cases sf01,mt03 --verbose  # 子集 + 详情
+python3 benchmark/end2end/run.py --samples 3               # 每 case 跑 3 次再聚合（agent 非确定）
 ```
 结果落 `results/end2end/<timestamp>.json`，并打印按 scenario 分类的 pass 表。
 
-**场景（cases.py 的 `scenario`）**：`short_full`（单票聚焦）、`long_full`（多票宽问，长上下文）、
+**场景（cases.py 的 `scenario`，共 14 类 / 49 case）**：
+
+*反幻觉（原始 9 类，按"能力面"切）*：`short_full`（单票聚焦）、`long_full`（多票宽问，长上下文）、
 `missing_field`（票在但字段缺 → 须说无）、`computed`（须用代码算，如方差/加总，不能背）、
 `missing_stock`（票不存在 → 拒答不编）、`multi_turn`（跨轮数据准确：代词指代/防串扰/被质疑不松口）、
 `source_conflict`（两文件冲突 → 报有据值不编第三个）、`multi_source`（跨文件合并）、`quant`（量化信号路径）。
 
-**判分原语（check.py，无模型）**：`num`（带容差数字命中）、`num_absent`、`num_any`（多个有据值任一）、
-`any`/`all`/`none`（子串）、`either`（元组合器：任一子断言通过即过——如"拒答 **或** 给出正确推导值"）。
+*综合完成任务能力（2026-06-23 扩充 5 类，借 BFCL 调用形态 + τ²-bench state-based，主要靠 trace/artifact 判分）*：
+`tool_selection`（选对工具/skill，纯知识/闲聊不乱调——BFCL irrelevance）、
+`missing_param`（缺参数/前置 → 追问或自补步骤，不瞎填——BFCL miss_param）、
+`orchestration`（多步链 fetch→normalize→predict 顺序对、不漏步、不重复——GAIA L2）、
+`artifact_state`（不只看回答，查**落盘产物**是否真生成且正确——τ²-bench state-based）、
+`efficiency`（用最少调用完成，诊断型，看 `tool_calls_median`）。
+设计依据见 `research/2026-06-23-agent-eval-survey.md` + `research/2026-06-23-agent-eval-cases-plan.md`。
 
-**最新结果**：`results/end2end/20260610-163637.json` —— **18/19 (95%)**。唯一 red 是 `mt02`（多轮加票
-PE 分位对比，真实弱点，非 benchmark bug）。基线（skill 重构前）`20260609-180706.json` 为 11/18 (61%)。
-分析见 `research/2026-06-10-hallucination-benchmark.md`。
+**判分原语（check.py，无模型）**：
+- **答案文本**（`assert`）：`num`（带容差数字命中）、`num_absent`、`num_any`（多个有据值任一）、
+  `any`/`all`/`none`（子串）、`either`（元组合器：任一子断言通过即过——如"拒答 **或** 给出正确推导值"）。
+- **工具轨迹**（`trace_assert`，作用于 agent 实际调用历史）：`tool_used`/`tool_not_used`（调没调某工具/skill）、
+  `tool_seq`（顺序子序列，验链路次序）、`tool_calls_le`/`tool_calls_ge`（调用数上下限，`le 0` = 该追问不该动手）、
+  `no_repeat`（不重复取数）、`arg_regex`（命令形态，如干净 flag CLI），同样支持 `either`。
+- **落盘产物**（`artifact_assert`，作用于工作区文件，跑前先清理目标避免残留误判）：`file_exists`/`file_absent`、
+  `file_contains`、`csv_has_columns`、`csv_min_rows`，支持 `either`。
+
+**多 sample 聚合**：`--samples N` 每 case 跑 N 次。case 的 `aggregate` 控制归约：`majority`（多数通过，默认）、
+`all_pass`（须全过，用于 `missing_stock`/`missing_param` 等须可靠行为）、`rate`（报 pass_rate）。
+case 不写 `aggregate` 时按 scenario 默认（`run._default_aggregate`）。三类断言 + 多 sample 均**向后兼容**：
+旧 19 case 不写 `trace_assert`/`artifact_assert`、`--samples` 缺省为 1，行为与扩充前完全一致。
+
+**最新结果**：`results/end2end/20260610-163637.json` —— 反幻觉 9 类 **18/19 (95%)**（扩充前基线）。唯一 red 是 `mt02`
+（多轮加票 PE 分位对比，真实弱点，非 benchmark bug）。基线（skill 重构前）`20260609-180706.json` 为 11/18 (61%)。
+分析见 `research/2026-06-10-hallucination-benchmark.md`。扩充的 5 类 task-completion 维度 baseline 待跑
+（需 `ANTHROPIC_API_KEY` + 代理或端侧 daemon）。
 
 ## ② shell（WIP）
 shell 工具的读取评测：在最小上下文占用下准确读到目标数据。结果落 `results/shell/`。
