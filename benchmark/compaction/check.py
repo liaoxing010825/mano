@@ -191,7 +191,6 @@ def run_pure_assertions(case: dict, history: list, records: list) -> tuple[bool,
     """
     import agent
     fns = {"micro_compact": agent.micro_compact, "compact": agent.compact,
-           "truncate_oversized_messages": agent.truncate_oversized_messages,
            "truncate_to_recent_budget": agent.truncate_to_recent_budget}
     details: list[tuple[bool, str]] = []
     all_ok = True

@@ -103,17 +103,21 @@ edge02_huge_user  XX under_context_budget: STILL OVER MAX_CONTEXT_TOKENS (600057
 对照 Claude Code 源码(`src/services/compact/`:microCompact / autoCompact / compact + `BashTool/utils.ts`
 入口截断)后,落地两项改动修上面两个"待优化"里的**压缩机制**缺口(长上下文退化是模型能力问题,不在此列):
 
-**① 修 `edge02`——新增 `truncate_oversized_messages()`(借鉴 Claude 的 head+tail 入口截断):**
-- 纯函数,签名 `(messages)->(list,bool)`,对**单条**超 `MSG_TRUNCATE_HEAD_CHARS+TAIL_CHARS`(4000+2000)
-  的消息做 head+tail 截断,中段换标记;system 跳过、已截断的跳过(幂等)、list content 只截 text block 保结构。
-- 接进 `send()` 压缩管线:`micro_compact`(清旧 tool 结果)→ 仍超则 `truncate_oversized_messages`。
-- `edge02` 的 `apply` 由 `[micro,compact]` 改为 `[truncate_oversized_messages]`(pure 驱动对每个 apply 函数
-  独立判分,故只列真正干活的)→ **翻绿**(600k user 截到 ~3726 token,落进 30k 预算)。robustness **8/8**。
+**① 修 `edge02`(单条超大输入)——入口拒绝、引导走文件驱动:**
+- **演进过程(已收敛到最终方案)**:先尝试 `truncate_oversized_messages()` head+tail 截断 → 又给它加"截断前落盘
+  原文 `data/pasted/<hash>.txt`、标记指向文件可 shell 读回"。但截断本质仍是**有损**:依赖被截中段的提问会答错或
+  答不全;落盘虽可恢复,却要模型多绕一步且仍可能漏读。最终**否决截断方案**,改为更彻底的**入口拒绝**。
+- **最终方案**:`send()` 在 append 新输入前,若**单条**估算 token 超 `MAX_SINGLE_INPUT_TOKENS`(=10000,约 1/3 窗口)
+  → 直接拒绝:只存一条 200 字符 stub(**不存巨型原文、不截断**)+ 一条 assistant notice,yield
+  `over_limit`(`stage=oversized_input`),零模型调用。文案引导用户**把内容存成文件、发文件路径**,agent 用 shell
+  按需读取——这才是文件驱动的正解(大数据本就该落盘按需读,而非塞进对话再想办法压)。
+- 相应**移除** `truncate_oversized_messages` / `_truncate_text_head_tail` 及 `MSG_TRUNCATE_HEAD/TAIL_CHARS`;
+  删 `edge02` 纯函数 case(截断行为已不存在),改由新增的 over_limit 行为 case `ovl02_oversized_input` 覆盖。
 
 **② 砍掉有损 `compact()` 自动调用——两段式 over_limit 握手(警告 → 用户继续则按 50% 预算截断):**
 - 有损 `compact()`(中段压成一行工具名)是 2026-06-17 失忆事故根因,**移出 `send()` 自动路径**
   (函数体保留:amnesia 的 `full` 对照基线 + 未来手动 /compact)。
-- micro+截断后仍超**硬上限** `MAX_CONTEXT_TOKENS`(成因只剩"消息条数太多",已无 compact 删条数)→
+- micro 后仍超**硬上限** `MAX_CONTEXT_TOKENS`(成因只剩"消息条数太多"——单条超大已被入口拦掉)→
   **两段式握手**(`Conversation._over_limit_pending` 跨 send 维持状态):
   - **第一段(warn)**:yield `over_limit`(`stage=warn`)告知"继续提问我会保留最近约一半对话、丢弃更早内容
     (数据已落盘可重读)",**不丢任何内容**就结束本轮,由用户决定。
@@ -127,14 +131,18 @@ edge02_huge_user  XX under_context_budget: STILL OVER MAX_CONTEXT_TOKENS (600057
   先警告、用户确认(继续提问)才丢,更符合文件驱动定位(数据在磁盘,开新会话即恢复)与"不粉饰"原则。
 
 **新增 benchmark 覆盖(零 LLM,可进 CI):**
-- 维度 `over_limit`(`ovl01_many_plain_turns`):fixture `many_plain_turns`(40 条中等 user/assistant,无 tool 故
-  micro 无可清、无单条超大故 truncate 无效)→ 调低 `MAX_CONTEXT_TOKENS` 逼出超限 → 断言第一段 `event_emitted=
-  over_limit`(stage=warn)且 `event_absent=final`(模型调用前 return,零网络、确定性)。**1/1 通过**。
+- 维度 `over_limit` 两个 case:
+  - `ovl01_many_plain_turns`:fixture `many_plain_turns`(40 条中等 user/assistant,无 tool 故 micro 无可清)→
+    调低 `MAX_CONTEXT_TOKENS` 逼出超限 → 断言第一段 `event_emitted=over_limit`(stage=warn)且 `event_absent=final`。
+  - `ovl02_oversized_input`:send() 一条 ~30k token 巨型输入 → 入口拒绝 → 断言 `event_emitted=over_limit`
+    (stage=oversized_input)、`event_absent=final`、零模型调用。**2/2 通过**。
 - robustness `edge09_recent_budget_cut`:对 `truncate_to_recent_budget` 断言 `under_context_budget` + 新原语
   `first_user_preserved`(首条 user 逐字保留)+ `idempotent` + `api_valid`(无 orphan tool)。**通过**
   (实测 81→30 条、~14641 token,落进 15000 目标且首条 user 仍在)。
 
-**净结果:** robustness **9/9**(edge02 翻绿 + edge09 新增)+ over_limit 1/1;compaction 自动路径现为
-**micro → truncate_oversized → (超限)warn → 用户继续则 truncate_to_recent_budget(50%)→ 否则 blocked**,
-彻底拆掉有损 compact 失忆雷,且超限处置对用户透明可控。代码:`agent.py`(2 新纯函数+两段式管线+消费端)、
-`config.py`(3 常量)、`server.py`、`web-react/{api.ts,ChatPage.tsx}`、`benchmark/compaction/{cases,run,check,fixtures}.py`。
+**净结果:** robustness **8/8** + over_limit **2/2**;compaction 自动路径现为
+**单条超大输入 → 入口拒绝(引导传文件) ;否则 micro → (超限)warn → 用户继续则 truncate_to_recent_budget(50%)→ 否则 blocked**,
+彻底拆掉有损 compact 失忆雷,单条超大不再有损截断而是引导走文件驱动,超限处置对用户透明可控。代码:
+`agent.py`(入口拒绝 + 两段式管线 + `truncate_to_recent_budget` + 消费端)、`config.py`
+(`MAX_SINGLE_INPUT_TOKENS`/`OVER_LIMIT_KEEP_FRACTION`)、`server.py`、`web-react/{api.ts,ChatPage.tsx}`、
+`benchmark/compaction/{cases,run,check,fixtures}.py`。

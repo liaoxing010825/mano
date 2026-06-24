@@ -130,7 +130,6 @@ def run_pure_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dic
     name, params = case["history"]
     history = fixtures.build(name, **params)
     fns = {"micro_compact": agent.micro_compact, "compact": agent.compact,
-           "truncate_oversized_messages": agent.truncate_oversized_messages,
            "truncate_to_recent_budget": agent.truncate_to_recent_budget}
     records = []
     for fn_name in case["apply"]:
@@ -311,26 +310,36 @@ def run_memory_case(case: dict, *, samples: int = 1, verbose: bool = False) -> d
 # ========== dimension 5: over-limit (no-LLM) ==========
 
 def run_over_limit_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
-    """Drive send() on a history that micro_compact + truncate_oversized_messages
-    can't shrink, with MAX_CONTEXT_TOKENS lowered so the hard ceiling is breached.
-    Assert that send() emits `over_limit` and never reaches `final`. No LLM: the
-    over_limit branch returns BEFORE any model call, so this is deterministic and
-    CI-safe (we lower the ceiling below the irreducible size; the model is never
-    contacted)."""
+    """Drive send() into an honest-refusal path and assert it emits `over_limit` and
+    never reaches `final`. No LLM: both refusal paths return BEFORE any model call, so
+    this is deterministic and CI-safe.
+
+    Two flavors:
+      - oversized_input_chars set: send() ONE giant input; the entrance guard rejects
+        it (stage=oversized_input) before storing or calling the model.
+      - otherwise: build a many-message history and lower MAX_CONTEXT_TOKENS so micro
+        can't fit it; send() emits over_limit (stage=warn) before the model call.
+    """
     name, params = case["history"]
     history = fixtures.build(name, **params)
 
     saved = agent.MAX_CONTEXT_TOKENS
     event_types: list[str] = []
     try:
-        # Irreducible size: micro (no tool results to clear) + truncate (no oversized
-        # single message) leave it essentially unchanged. Set the ceiling well below
-        # it so the post-compaction check trips the over_limit branch. Using the
-        # estimate of the built history guarantees we're under it regardless of tuning.
-        est = agent.estimate_tokens(history)
-        agent.MAX_CONTEXT_TOKENS = max(est // 2, 1)
-        convo = agent.Conversation(messages=copy.deepcopy(history))
-        for ev in convo.send(case.get("follow_up", "继续")):
+        if case.get("oversized_input_chars"):
+            # Entrance-guard path: a single input far over MAX_SINGLE_INPUT_TOKENS.
+            # No ceiling change needed — the guard keys off the input size alone.
+            convo = agent.Conversation(messages=copy.deepcopy(history))
+            big_input = "数" * int(case["oversized_input_chars"])
+            drive_input = big_input
+        else:
+            # Many-messages path: lower the ceiling below the micro-irreducible size so
+            # the post-compaction check trips the over_limit branch.
+            est = agent.estimate_tokens(history)
+            agent.MAX_CONTEXT_TOKENS = max(est // 2, 1)
+            convo = agent.Conversation(messages=copy.deepcopy(history))
+            drive_input = case.get("follow_up", "继续")
+        for ev in convo.send(drive_input):
             event_types.append(ev.get("type"))
             # over_limit is terminal; nothing should follow, but stop defensively so
             # a regression that keeps going (e.g. into a real model call) is bounded.

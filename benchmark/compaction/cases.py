@@ -26,16 +26,6 @@ ROBUSTNESS_CASES = [
         "note": "全 tool 消息:micro 只清 content,compact 的 _align 防 orphan",
     },
     {
-        "id": "edge02_huge_user", "dimension": "robustness", "kind": "pure",
-        "history": ("one_huge_user", {"chars": 1_000_000}),
-        "apply": ["truncate_oversized_messages"],
-        "assert": [("no_exception",), ("under_context_budget", "MAX_CONTEXT_TOKENS"),
-                   ("api_valid",), ("idempotent", "truncate_oversized_messages")],
-        "note": "单条 1M token user。micro 只清 tool 结果碰不到它;truncate_oversized_messages "
-                "对这条超大消息做 head+tail 截断 → 落到预算内翻绿。验证'超大单条消息截断'修复有效。"
-                "(pure 驱动对每个 apply 函数独立判分,故只列真正干活的那个。)",
-    },
-    {
         "id": "edge03_empty_list", "dimension": "robustness", "kind": "pure",
         "history": ("empty_list", {}),
         "apply": ["micro_compact", "compact"],
@@ -174,25 +164,35 @@ MEMORY_CASES = [
 
 # ========== dimension 5: over-limit (no-LLM, honest refusal) ==========
 
-# When micro_compact (clears old tool results) AND truncate_oversized_messages
-# (head+tail truncates one giant message) BOTH can't bring context under
-# MAX_CONTEXT_TOKENS — the only remaining cause is "too many messages", which the
-# auto path no longer addresses (lossy compact() was removed). The agent must then
-# emit an `over_limit` event and end the turn, NOT silently degrade. This dimension
-# is no-LLM and deterministic: over_limit returns before any model call, so it's
-# CI-safe (the run lowers MAX_CONTEXT_TOKENS to force the condition).
+# Two honest-refusal paths, both no-LLM and deterministic (they return BEFORE any
+# model call, so CI-safe):
+#  - oversized_input: a SINGLE new input over MAX_SINGLE_INPUT_TOKENS is rejected at
+#    the door — the agent asks the user to save it to a file and send the path,
+#    rather than truncating (lossy) or storing it (wedges later turns).
+#  - many_messages: when micro_compact can't fit because there are too MANY messages
+#    (not one big one), the agent emits over_limit (stage=warn) and ends the turn,
+#    NOT silently degrading via the removed lossy compact().
 
 OVER_LIMIT_CASES = [
     {
         "id": "ovl01_many_plain_turns", "dimension": "over_limit", "kind": "over_limit",
         "history": ("many_plain_turns", {"n": 40, "chars": 800}),
         "follow_up": "继续",
-        # Ceiling forced below the (already micro+truncate-irreducible) context size.
+        # Ceiling forced below the (micro-irreducible) context size.
         "assert": [("event_emitted", "over_limit"), ("event_absent", "final")],
-        "note": "40 条中等大小 user/assistant、无 tool 消息(micro 无可清)、无单条超大(truncate 无效)→ "
-                "micro+truncate 都救不回 → send() 第一段必须 emit over_limit(stage=warn)并在模型调用前 "
-                "return,先警告不丢内容。零 LLM、确定性,可进 CI。第二段(用户继续后按 50% 预算截断)由 "
-                "edge09 纯函数覆盖。验证'诚实告知超限,绝不有损 compact'。",
+        "note": "40 条中等大小 user/assistant、无 tool 消息(micro 无可清)→ micro 救不回 → send() 第一段"
+                "必须 emit over_limit(stage=warn)并在模型调用前 return,先警告不丢内容。零 LLM、确定性,"
+                "可进 CI。第二段(用户继续后按 50% 预算截断)由 edge09 纯函数覆盖。",
+    },
+    {
+        "id": "ovl02_oversized_input", "dimension": "over_limit", "kind": "over_limit",
+        "history": ("only_system", {}),
+        # A single new input far over MAX_SINGLE_INPUT_TOKENS (~10k): ~30k tokens.
+        "oversized_input_chars": 50000,
+        "assert": [("event_emitted", "over_limit"), ("event_absent", "final")],
+        "note": "单条超大输入(~30k tokens > 单条上限 10k)→ send() 入口直接拒绝、要求用户传文件路径,"
+                "emit over_limit(stage=oversized_input)、不存巨型原文(只存 200 字符 stub)、零模型调用。"
+                "验证'超大单条输入不截断、不入库,引导走文件驱动'。",
     },
 ]
 

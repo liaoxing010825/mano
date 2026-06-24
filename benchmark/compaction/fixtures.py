@@ -140,12 +140,10 @@ def _view_image_list_content() -> list[dict]:
 
 
 def _many_plain_turns(n: int = 40, chars: int = 800) -> list[dict]:
-    """Many medium-sized user/assistant turns, NO tool messages and NO single
-    oversized message. micro_compact has nothing to clear (no tool results) and
-    truncate_oversized_messages has nothing to truncate (each message is under the
-    per-message budget), so neither can shrink this — the only way to fit would be
-    to drop whole turns, which the auto path deliberately won't do. Forces send()
-    onto the over_limit path. Sized so the total comfortably exceeds a lowered
+    """Many medium-sized user/assistant turns, NO tool messages. micro_compact has
+    nothing to clear (no tool results), so it can't shrink this — the only way to fit
+    would be to drop whole turns, which the auto path deliberately won't do. Forces
+    send() onto the over_limit path. Sized so the total comfortably exceeds a lowered
     MAX_CONTEXT_TOKENS ceiling set by the runner."""
     h = [_SYS]
     for i in range(n):

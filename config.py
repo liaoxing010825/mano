@@ -145,19 +145,16 @@ COMPACT_THRESHOLD = 0.8         # compact at 80% of the ceiling
 # isn't enough does the lossy full compact() run. The data the cleared results
 # held is on disk and can be re-read with shell.
 MICRO_KEEP_RECENT_RESULTS = 6   # tool results kept verbatim by micro-compaction
-# Second line of defense after micro-compaction: if a SINGLE message is so large
-# it blows the budget on its own (e.g. a giant user paste, or an image-less bulky
-# block micro can't touch), truncate_oversized_messages() head+tail truncates any
-# message whose content exceeds the sum of these two budgets. Mirrors shell's
-# head+tail truncation but sized PER-MESSAGE (looser than shell's per-output cap,
-# since a kept tail of conversation is more valuable than a tool dump). The head
-# carries the request/intent; the tail often carries the conclusion; the dropped
-# middle is replaced by a one-line marker. Sum (~6000 chars ≈ ~3600 tokens) stays
-# far under MAX_CONTEXT_TOKENS so one truncated message always fits the budget.
-MSG_TRUNCATE_HEAD_CHARS = 4000
-MSG_TRUNCATE_TAIL_CHARS = 2000
-# Last resort when even micro + per-message truncation can't fit the budget (too
-# MANY messages, not one big one). The agent first WARNS the user (over_limit) that
+# A SINGLE user input larger than this (estimated tokens) is REJECTED at the door:
+# the agent doesn't truncate it (that loses the dropped middle and produces wrong
+# answers) and doesn't store it (that wedges the next turn). Instead it tells the
+# user the input is too large and asks them to save it to a file and send the path,
+# which the agent reads on demand with shell — the file-driven way. 10000 tokens is
+# ~1/3 of the 30000 window, leaving ample room for the system prompt, the running
+# conversation, and the answer; anything bigger belongs on disk, not in context.
+MAX_SINGLE_INPUT_TOKENS = 10000
+# Last resort when micro-compaction can't fit the budget because there are too MANY
+# messages (not one big one). The agent first WARNS the user (over_limit) that
 # continuing will drop older context; if the user sends anyway, it keeps the most
 # recent messages whose token sum fills this fraction of MAX_CONTEXT_TOKENS (plus
 # the system prompt + first user message as anchors) and drops the middle wholesale

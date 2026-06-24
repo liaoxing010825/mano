@@ -38,8 +38,7 @@ from config import (
     MAX_TURNS,
     MICRO_KEEP_RECENT_RESULTS,
     MODEL,
-    MSG_TRUNCATE_HEAD_CHARS,
-    MSG_TRUNCATE_TAIL_CHARS,
+    MAX_SINGLE_INPUT_TOKENS,
     OVER_LIMIT_KEEP_FRACTION,
 )
 from prompts import build_system_prompt
@@ -151,14 +150,6 @@ def estimate_tokens(messages: list) -> int:
 _CLEARED_TOOL_RESULT = ("[earlier tool result cleared to save context — "
                         "the data is saved on disk; re-read it with shell if needed]")
 
-# Marker for the dropped middle of an oversized message that was head+tail
-# truncated by truncate_oversized_messages(). Unlike _CLEARED_TOOL_RESULT (which
-# replaces a whole tool result), this sits BETWEEN the kept head and tail of one
-# message whose content was too large to keep whole.
-_TRUNCATED_MIDDLE = ("\n\n[... middle truncated to fit context — the full content "
-                     "was too large; if you need it, save it to a file and read "
-                     "slices with shell ...]\n\n")
-
 
 def micro_compact(messages: list) -> tuple[list, bool]:
     """Cheap, near-lossless first line of defense (mirrors Claude Code microCompact).
@@ -203,74 +194,6 @@ def micro_compact(messages: list) -> tuple[list, bool]:
     return out, changed
 
 
-def _truncate_text_head_tail(text: str) -> tuple[str, bool]:
-    """Head+tail truncate one string if it exceeds the kept budget.
-
-    Returns (new_text, changed). Mirrors shell's _truncate_output: keep the HEAD
-    (carries the request/intent) and the TAIL (often the conclusion), drop the
-    middle. Already-truncated text (contains the marker) is left untouched so the
-    op is idempotent.
-    """
-    budget = MSG_TRUNCATE_HEAD_CHARS + MSG_TRUNCATE_TAIL_CHARS
-    if len(text) <= budget or _TRUNCATED_MIDDLE in text:
-        return text, False
-    head = text[:MSG_TRUNCATE_HEAD_CHARS]
-    tail = text[-MSG_TRUNCATE_TAIL_CHARS:]
-    return head + _TRUNCATED_MIDDLE + tail, True
-
-
-def truncate_oversized_messages(messages: list) -> tuple[list, bool]:
-    """Second line of defense after micro_compact: head+tail truncate any SINGLE
-    message whose content is too large to fit the budget on its own.
-
-    micro_compact only clears OLD tool results — it can't touch a giant user paste,
-    an assistant message, or the most-recent tool results it keeps verbatim. When
-    one such message alone blows MAX_CONTEXT_TOKENS, this truncates its content to
-    config.MSG_TRUNCATE_HEAD_CHARS + _TAIL_CHARS, replacing the middle with a marker.
-
-    Only the content is rewritten; role / tool_call_id / name / tool_calls are kept,
-    so assistant(tool_calls) ↔ tool pairing stays valid (API-safe). system messages
-    are never touched. str content is truncated directly; list content (image/multi-
-    block) has only its oversized text blocks truncated, preserving the structure.
-
-    No model call. Returns (new_messages, changed); `changed` is False when nothing
-    was large enough to truncate, so the caller knows truncation didn't help.
-    """
-    out = []
-    changed = False
-    for m in messages:
-        if m.get("role") == "system":
-            out.append(m)
-            continue
-        content = m.get("content")
-        if isinstance(content, str):
-            new_text, did = _truncate_text_head_tail(content)
-            if did:
-                out.append({**m, "content": new_text})
-                changed = True
-            else:
-                out.append(m)
-        elif isinstance(content, list):
-            new_blocks = []
-            block_changed = False
-            for b in content:
-                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
-                    new_text, did = _truncate_text_head_tail(b["text"])
-                    if did:
-                        new_blocks.append({**b, "text": new_text})
-                        block_changed = True
-                        continue
-                new_blocks.append(b)
-            if block_changed:
-                out.append({**m, "content": new_blocks})
-                changed = True
-            else:
-                out.append(m)
-        else:
-            out.append(m)
-    return out, changed
-
-
 def _align_to_assistant_boundary(recent: list) -> list:
     """Drop orphan tool messages at the front of `recent`.
 
@@ -291,8 +214,8 @@ def compact(messages: list) -> list:
     NOTE: as of the 2026-06-23 compaction work this is NO LONGER on the automatic
     send() path. Collapsing the middle into a tool-name-only summary is lossy and
     was the root cause of the 2026-06-17 post-compaction amnesia; the auto path now
-    uses micro_compact + truncate_oversized_messages and otherwise tells the user
-    honestly (over_limit). This function is kept for the benchmark's `full` baseline
+    uses micro_compact and otherwise tells the user honestly (the two-stage
+    over_limit handshake). This function is kept for the benchmark's `full` baseline
     and any future explicit/manual-compact entry point.
     """
     if len(messages) <= 8:
@@ -586,6 +509,28 @@ class Conversation:
                 continue
             break
 
+        # Reject a single oversized input at the door. Truncating it would drop the
+        # middle and yield wrong answers; storing it would wedge every later turn. The
+        # file-driven way: ask the user to save it to a file and send the path, which
+        # we then read on demand with shell. We store only a short stub (never the
+        # giant original) so the transcript stays coherent and the budget stays clean.
+        input_tokens = estimate_tokens([{"role": "user", "content": user_input}]) if user_input else 0
+        if input_tokens > MAX_SINGLE_INPUT_TOKENS:
+            stub = user_input[:200]
+            self.messages.append({
+                "role": "user",
+                "content": f"[过大的输入已省略，约 {input_tokens} tokens；开头：{stub}…]",
+            })
+            notice = (
+                f"你这条输入太大了（约 {input_tokens} tokens，超过单条上限 "
+                f"{MAX_SINGLE_INPUT_TOKENS}）。端侧是文件驱动的：请把这段内容存成文件，"
+                f"把**文件路径**发给我，我用 shell 按需读取片段来处理，而不是把整段塞进对话。"
+            )
+            self.messages.append({"role": "assistant", "content": notice})
+            yield {"type": "over_limit", "text": notice,
+                   "tokens": input_tokens, "stage": "oversized_input"}
+            return
+
         if images:
             from images import image_block, resolve_image
             blocks = [{"type": "text", "text": user_input}] if user_input else []
@@ -652,30 +597,23 @@ class Conversation:
                 return
 
             if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
-                # Two no-LLM, non-lossy lines of defense, in order of preference:
-                #   1. micro_compact: clear OLD tool results only, keeping the
-                #      conversation (and tool-call commands) intact. Near-lossless.
-                #   2. truncate_oversized_messages: if a SINGLE message still blows
-                #      the budget (a giant paste micro can't touch), head+tail
-                #      truncate it. The dropped middle is recoverable from disk.
-                # The lossy full compact() is intentionally NOT in the auto path:
-                # collapsing the middle into a one-line summary is what caused the
-                # 2026-06-17 post-compaction amnesia. If micro+truncation still
-                # can't fit (too many messages, not one big one), we tell the user
-                # honestly instead of silently degrading — the data is on disk and a
-                # fresh session can resume from it.
+                # micro_compact is the only no-LLM, non-lossy line of defense here:
+                # clear OLD tool results only, keeping the conversation (and tool-call
+                # commands) intact. A single oversized input can't reach this point —
+                # it's rejected at the door (see the MAX_SINGLE_INPUT_TOKENS guard in
+                # send()), so the only remaining cause of pressure is "too many
+                # messages". The lossy full compact() is intentionally NOT in the auto
+                # path: collapsing the middle into a one-line summary is what caused the
+                # 2026-06-17 post-compaction amnesia. If micro can't fit it, we use the
+                # two-stage over_limit handshake below — never silently degrade.
                 self.messages, micro_changed = micro_compact(self.messages)
                 if micro_changed:
                     current_tokens = estimate_tokens(self.messages)
-                if current_tokens > MAX_CONTEXT_TOKENS * COMPACT_THRESHOLD:
-                    self.messages, trunc_changed = truncate_oversized_messages(self.messages)
-                    if trunc_changed:
-                        current_tokens = estimate_tokens(self.messages)
 
                 if current_tokens > MAX_CONTEXT_TOKENS:
-                    # Hard ceiling breached even after micro + per-message truncation.
-                    # Cause is "too many messages", not one big one. Two-stage handshake
-                    # (never lossy-summarize, never silently degrade):
+                    # Hard ceiling breached even after micro-compaction. Cause is "too
+                    # many messages". Two-stage handshake (never lossy-summarize, never
+                    # silently degrade):
                     if not self._over_limit_pending:
                         # Stage 1 — WARN and stop. Drop nothing yet; let the user decide.
                         self._over_limit_pending = True

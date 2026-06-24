@@ -221,12 +221,15 @@ cd data && QUANT_MODE=mock uv run ../skills/kronos/scripts/predict.py predict --
 - **护栏**：MAX_TURNS=20；连续 3 次相同 tool call 报错；tool 不存在 / JSON 解析失败 → 返回错误不崩溃。
 - **token 计数**：优先用网关 `usage.prompt_tokens`（权威），首次请求前用字符估算兜底。
   `current_tokens` 驱动 compaction 触发，`peak_tokens` 仅用于上报。
-- **compaction**（规则压缩，不调模型）：超 80% 水位时分两道无损防线收敛上下文：
-  ① `micro_compact()` 清旧 tool 结果（保留对话与 tool_call 命令，最近 N 条结果逐字留）；
-  ② 仍超则 `truncate_oversized_messages()` 对**单条超大消息**做 head+tail 截断（一条巨型粘贴撑爆预算时用）。
-  **做了消息边界对齐**：避免把 assistant(tool_calls) 和它的 tool 结果切散导致接口 400。
+- **单条超大输入（入口拒绝，文件驱动正解）**：`send()` 在收下新输入前，若**单条**估算 token 超
+  `MAX_SINGLE_INPUT_TOKENS`(=10000，约 1/3 窗口)→ **直接拒绝**：只存一条 200 字符 stub（不存巨型原文、不截断）
+  + assistant notice，yield `over_limit`（`stage=oversized_input`），零模型调用。文案引导用户**把内容存成文件、
+  发文件路径**，agent 用 shell 按需读取——大数据本就该落盘按需读，而非塞进对话再压（曾尝试 head+tail 截断/截断前落盘，
+  均因"截断有损、依赖中段的提问会答错"否决）。
+- **compaction（规则压缩，不调模型）**：对话整体超 80% 水位时 `micro_compact()` 清旧 tool 结果（保留对话与
+  tool_call 命令，最近 N 条结果逐字留）。**做了消息边界对齐**：避免把 assistant(tool_calls) 和它的 tool 结果切散导致接口 400。
   **关键决策（2026-06-23）**：有损的 `compact()`（把中段压成一行工具名摘要）**已移出自动路径**——它是
-  2026-06-17 失忆事故的根因。micro+截断仍压不到硬上限 `MAX_CONTEXT_TOKENS`（成因只剩"消息条数太多"）时，
+  2026-06-17 失忆事故的根因。micro 仍压不到硬上限 `MAX_CONTEXT_TOKENS`（成因只剩"消息条数太多"，单条超大已被入口拦掉）时，
   走**两段式 over_limit 握手**（绝不有损摘要、绝不静默降级）：
   · **第一段（warn）**：先 yield `over_limit`（`stage=warn`）告知用户"继续提问我会保留最近约一半对话、丢弃更早内容（数据已落盘可重读）"，**不丢任何内容**就结束本轮，由用户决定。
   · **第二段（用户仍继续）**：调 `truncate_to_recent_budget()` 保留 system+首条 user（原始任务锚点）+ 最近填满 `OVER_LIMIT_KEEP_FRACTION`(=0.5) 预算的消息，中段整体丢弃（非摘要），再正常作答。若连这都放不下（最新单轮过大）→ yield `over_limit`（`stage=blocked`）请用户拆小。
