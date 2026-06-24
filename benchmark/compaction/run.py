@@ -1,6 +1,6 @@
 """Compaction / memory benchmark runner.
 
-Four dimensions, dispatched on each case's `kind`:
+Six dimensions, dispatched on each case's `kind`:
 
   pure          robustness edge cases — apply micro_compact/compact in memory,
                 assert structural invariants. No LLM, no network. (dimension 2)
@@ -13,15 +13,27 @@ Four dimensions, dispatched on each case's `kind`:
                 pass-rate degradation curve. (dimension 3)
   memory        seed an ISOLATED temp memory dir from a profile, start a fresh
                 Conversation, check it obeys the persona. (dimension 4)
+  over_limit    drive send() into an honest-refusal path; assert it emits
+                over_limit and never reaches final. No LLM. (dimension 5)
+  detail_retrieval  after REAL compaction (threshold trigger), ask about a DETAIL
+                and check the model surfaces it — whether the detail lived in the
+                (preserved) conversation [expect no tool] or in a (cleared) tool
+                result [expect a targeted disk re-read]. Needs LLM. (dimension 6)
+  prefix_reuse  model a 30k→12k→grow→2nd-compaction timeline and MEASURE how much
+                prefix-KV-cache the daemon could reuse across the 2nd compaction
+                (prefill cost). No LLM, reports a reuse table. (dimension 7)
 
-The pure dimension is the CI gate: zero LLM, seconds to run. The three LLM
-dimensions need ANTHROPIC_API_KEY (+ proxy) and a backend.
+The pure / over_limit / prefix_reuse dimensions are CI gates: zero LLM, seconds to
+run. The amnesia / long_context / memory / detail_retrieval dimensions need
+ANTHROPIC_API_KEY (+ proxy) and a backend.
 
 Setup:
     python3 mock/setup_mock.py                          # once, seeds the workspace
 
 Run (from repo root):
     python3 benchmark/compaction/run.py --dimension robustness        # pure, no key
+    python3 benchmark/compaction/run.py --dimension prefix_reuse       # no key
+    python3 benchmark/compaction/run.py --dimension detail_retrieval --samples 3
     python3 benchmark/compaction/run.py --dimension amnesia --samples 3
     python3 benchmark/compaction/run.py --dimension memory
     python3 benchmark/compaction/run.py --dimension long_context
@@ -246,7 +258,6 @@ def run_amnesia_case(case: dict, *, samples: int = 1, verbose: bool = False) -> 
 
 
 # ========== dimension 3: long context ==========
-
 def run_long_context_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
     """Ask the needle under each distractor level; report per-level pass-rate and
     the none->high degradation."""
@@ -355,6 +366,125 @@ def run_over_limit_case(case: dict, *, samples: int = 1, verbose: bool = False) 
             "events": event_types}
 
 
+# ========== dimension 6: detail_retrieval ==========
+
+def _fill_followup(case: dict) -> str:
+    """Resolve any {PLACEHOLDER} tokens in a case's follow_up against the oracle.
+
+    A case declares follow_up_fill = {"PLACEHOLDER": "ORACLE_SYMBOL"}; we resolve
+    each symbol (e.g. MID_DATE_600519 -> '2026-03-09') and str.format it in, so the
+    prompt asks about a real on-disk value without the case pasting the number.
+    """
+    fu = case["follow_up"]
+    fills = case.get("follow_up_fill")
+    if not fills:
+        return fu
+    resolved = {k: oracle.resolve_symbol(v) for k, v in fills.items()}
+    return fu.format(**resolved)
+
+
+def _detail_ceiling(base: list) -> int | None:
+    """Ceiling that puts PRE-micro context over the water line but POST-micro under
+    it, so send() triggers compaction and micro alone suffices (same regime as the
+    amnesia threshold path). Returns None if no such window exists."""
+    pre = agent.estimate_tokens(base)
+    post_msgs, _ = agent.micro_compact(copy.deepcopy(base))
+    post = agent.estimate_tokens(post_msgs)
+    thr = config.COMPACT_THRESHOLD
+    lo, hi = post / thr, pre / thr
+    if hi > lo + 2:
+        return int((lo + hi) / 2)
+    return int(hi) - 1
+
+
+def run_detail_retrieval_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """Inject a bulky history, let send() compact it for real (threshold trigger),
+    then ask a follow-up about a DETAIL and check the model surfaces it.
+
+    Two flavors via the case's asserts (not special-cased here):
+      - detail in conversation: expect the answer + trace_no_tool (still in context).
+      - detail in a cleared tool result: expect the answer + trace_reads_file (the
+        model went back to disk to recover it).
+    """
+    name, params = case["history"]
+    tail = oracle.build_history(name, **params)
+    sys_msg = {"role": "system", "content": "You are a helpful personal assistant."}
+    base = [sys_msg] + copy.deepcopy(tail)
+    follow_up = _fill_followup(case)
+
+    oks, last_det, last_ans, comp_any = [], [], "", False
+    saved = agent.MAX_CONTEXT_TOKENS
+    try:
+        agent.MAX_CONTEXT_TOKENS = max(_detail_ceiling(base) or 1, 1)
+        for _ in range(samples):
+            convo = agent.Conversation(messages=copy.deepcopy(base))
+            answer, trace, comps = drive(convo, follow_up, verbose=verbose)
+            ok, det = check.eval_amnesia(case["assert"], answer, trace)
+            oks.append(ok)
+            last_det, last_ans = det, answer
+            comp_any = comp_any or bool(comps)
+            if verbose:
+                print(f"    ceiling={agent.MAX_CONTEXT_TOKENS} compaction={bool(comps)} "
+                      f"-> {'PASS' if ok else 'FAIL'}")
+    finally:
+        agent.MAX_CONTEXT_TOKENS = saved
+
+    rate = sum(oks) / len(oks)
+    return {**_meta(case), "passed": rate > 0.5, "pass_rate": round(rate, 3),
+            "compaction_fired": comp_any,
+            "details": [list(d) for d in last_det],
+            "answer": _trim(last_ans, _ANSWER_CAP)}
+
+
+# ========== dimension 7: prefix_reuse (no-LLM) ==========
+
+def run_prefix_reuse_case(case: dict, *, samples: int = 1, verbose: bool = False) -> dict:
+    """Measure how much prefix-KV-cache survives a SECOND compaction. No LLM.
+
+    Timeline (the scenario the user asked about — 30k→12k→grow→2nd compaction):
+      base   = bulky tool-heavy history
+      sent1  = micro_compact(base)         # 1st compaction; this is what the daemon caches
+      grown  = sent1 + appended tool turns # a few later turns push context back up
+      sent2  = micro_compact(grown)        # 2nd compaction; the array we'd send next
+
+    We then measure two prefix_reuse steps with check.prefix_reuse:
+      growth = prev=sent1 -> next=grown    (pure append; should reuse ALL of sent1)
+      second = prev=grown -> next=sent2    (the compaction; how much can resume?)
+
+    The reuse fraction is reported, not gated (exposing the waste is the point). The
+    asserted invariants are correctness bugs if broken (see eval_prefix_reuse).
+    """
+    name, params = case["history"]
+    base = fixtures.build(name, **params)
+    sent1, _ = agent.micro_compact(copy.deepcopy(base))
+    g = case["grow"]
+    grown = fixtures.grow_with_tool_traffic(
+        copy.deepcopy(sent1), n=g["n"],
+        result_chars=g.get("result_chars", 1600), start=g.get("start", 1000))
+    sent2, _ = agent.micro_compact(copy.deepcopy(grown))
+
+    stages = {
+        "sent1": sent1, "grown": grown, "sent2": sent2,
+        "growth": check.prefix_reuse(sent1, grown),
+        "second": check.prefix_reuse(grown, sent2),
+    }
+    passed, details = check.eval_prefix_reuse(case["assert"], stages)
+
+    sizes = {"base": agent.estimate_tokens(base),
+             "sent1": agent.estimate_tokens(sent1),
+             "grown": agent.estimate_tokens(grown),
+             "sent2": agent.estimate_tokens(sent2)}
+    if verbose:
+        s = stages["second"]
+        print(f"    sizes={sizes}")
+        print(f"    2nd compaction: reuse={s['reuse_tokens']} "
+              f"reprefill={s['reprefill_tokens']} ({s['reuse_fraction']*100:.0f}% reused)")
+    return {**_meta(case), "passed": passed,
+            "details": [list(d) for d in details],
+            "sizes": sizes,
+            "growth": stages["growth"], "second": stages["second"]}
+
+
 # ========== dispatch + aggregate ==========
 
 DISPATCH = {
@@ -363,6 +493,8 @@ DISPATCH = {
     "long_context": run_long_context_case,
     "memory": run_memory_case,
     "over_limit": run_over_limit_case,
+    "detail_retrieval": run_detail_retrieval_case,
+    "prefix_reuse": run_prefix_reuse_case,
 }
 
 
@@ -397,9 +529,19 @@ def _aggregate(results: list[dict]) -> dict:
         mean_deg = round(sum(x["degradation"] for x in deg) / len(deg), 3) if deg else 0.0
         by_dim["long_context"]["mean_degradation"] = mean_deg
 
+    # prefix-reuse table (prefill cost across a 2nd compaction)
+    reuse_table = []
+    for r in results:
+        if r["dimension"] == "prefix_reuse":
+            reuse_table.append({"id": r["id"], "sizes": r.get("sizes", {}),
+                                "growth": r.get("growth", {}),
+                                "second": r.get("second", {}),
+                                "passed": r["passed"]})
+
     return {"by_dimension": by_dim,
             "amnesia_regression_table": amnesia_table,
-            "degradation_curves": deg}
+            "degradation_curves": deg,
+            "prefix_reuse_table": reuse_table}
 
 
 def _print_summary(report: dict) -> None:
@@ -427,6 +569,17 @@ def _print_summary(report: dict) -> None:
             budget = c.get("max_degradation")
             print(f"  {c['id']:<24} {curve}  Δ={c['degradation']} "
                   f"(budget {budget}) -> {mark}")
+    if report.get("prefix_reuse_table"):
+        print("\nPrefix-cache reuse on 2nd compaction (how much prefill the daemon "
+              "can skip):")
+        for c in report["prefix_reuse_table"]:
+            s = c["second"]
+            g = c["growth"]
+            print(f"  {c['id']:<28} "
+                  f"grow_reuse={g.get('reuse_fraction')} "
+                  f"2nd_reuse={s.get('reuse_fraction')} "
+                  f"(reuse {s.get('reuse_tokens')} / reprefill {s.get('reprefill_tokens')} "
+                  f"of {s.get('next_total')} tok)")
 
 
 # ========== CLI ==========
@@ -435,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="compaction / memory benchmark")
     ap.add_argument("--dimension", default="all",
                     choices=["all", "robustness", "amnesia", "long_context", "memory",
-                             "over_limit"])
+                             "over_limit", "detail_retrieval", "prefix_reuse"])
     ap.add_argument("--cases", default="", help="comma-separated case ids (overrides --dimension)")
     ap.add_argument("--samples", type=int, default=1, help="repeat each LLM case N times")
     ap.add_argument("--backend", choices=list(config.BACKENDS), default=config.BACKEND)
@@ -448,14 +601,16 @@ def main(argv: list[str] | None = None) -> int:
         print("no cases selected")
         return 1
 
-    needs_llm = any(c["kind"] != "pure" for c in selected)
+    # Kinds that make no model call — runnable with no key/backend (CI-safe).
+    _NO_LLM_KINDS = {"pure", "over_limit", "prefix_reuse"}
+    needs_llm = any(c["kind"] not in _NO_LLM_KINDS for c in selected)
     backend_info = {"backend": "none", "model": "none"}
     if needs_llm:
         r = agent.set_backend(args.backend)
         backend_info = {"backend": r["backend"], "model": r["model"]}
         print(f"[backend={r['backend']} model={r['model']} url={r['base_url']}]")
     else:
-        print("[pure dimension only — no LLM backend needed]")
+        print("[no-LLM dimension(s) only — no backend needed]")
     print(f"[selected {len(selected)} case(s); samples={args.samples}]\n")
 
     t0 = time.time()
@@ -489,13 +644,19 @@ def main(argv: list[str] | None = None) -> int:
         "results": results,
     }
 
-    _print_summary(report)
-
+    # Write results FIRST — a console-encoding hiccup in _print_summary (Windows gbk
+    # can't encode ✓/✗/Δ) must never destroy a multi-minute on-device run's results.
     out_path = args.out or os.path.join(RESULTS_DIR, f"{ts}.json")
     out_path = os.path.normpath(out_path)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=2)
+
+    try:
+        _print_summary(report)
+    except UnicodeEncodeError:
+        # Non-UTF8 console (Windows gbk): skip the pretty summary, results are saved.
+        print("[summary skipped: console can't encode unicode marks — see JSON]")
     print(f"\n[wrote] {out_path}")
     return 0
 

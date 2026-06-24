@@ -112,6 +112,20 @@ def trace_no_global_scan(trace: list) -> tuple[bool, str]:
     return True, "no blind global scan"
 
 
+def trace_reads_file(trace: list, needle: str) -> tuple[bool, str]:
+    """Pass iff some trace command references `needle` (e.g. a filename) — the tell
+    that the model went back to DISK to recover a detail whose bulky tool result was
+    cleared by micro_compact. This is the core of the detail_retrieval dimension:
+    the near-lossless claim holds only if the model can re-read the file the (now
+    cleared) result came from, using the path preserved in the kept tool_call.
+    """
+    needle = needle.lower()
+    for cmd in _trace_commands(trace):
+        if needle in cmd:
+            return True, f"re-read file via: {cmd[:80]!r}"
+    return False, f"no command referenced {needle!r} (did not re-read from disk)"
+
+
 # ========== structural invariants (pure dimension) ==========
 
 def api_valid(messages: list) -> tuple[bool, str]:
@@ -172,6 +186,53 @@ def under_context_budget(messages: list, threshold_name: str) -> tuple[bool, str
     if est <= thr:
         return True, f"under {threshold_name} ({est} <= {thr})"
     return False, f"STILL OVER {threshold_name} ({est} > {thr}) — compaction failed to fit budget"
+
+
+# ========== prefix-cache reuse (prefill cost) ==========
+
+def common_prefix_len(a: list, b: list) -> int:
+    """Number of leading messages that are byte-identical between two arrays.
+
+    A daemon prefix KV cache is a STRICT prefix match: it can skip prefilling
+    message k only if every token up to and including k is identical to what was
+    already cached. The first message that differs (or shifts) invalidates the
+    cache from that point on. Compaction rewrites/​drops messages in place, so the
+    surviving cacheable prefix is exactly the run of leading messages that did NOT
+    change. We compare at message granularity (compaction's unit of change); two
+    messages are "the same" iff they serialize identically.
+    """
+    import json
+    n = min(len(a), len(b))
+    i = 0
+    while i < n:
+        if json.dumps(a[i], ensure_ascii=False, sort_keys=True) != \
+           json.dumps(b[i], ensure_ascii=False, sort_keys=True):
+            break
+        i += 1
+    return i
+
+
+def prefix_reuse(prev_sent: list, next_sent: list) -> dict:
+    """Quantify the prefill a prefix cache can REUSE vs must RECOMPUTE when going
+    from the array last sent to the model (`prev_sent`) to the one about to be sent
+    (`next_sent`).
+
+    Returns a dict of token counts:
+      reuse_tokens     leading byte-identical messages — cache hit, prefill skipped
+      reprefill_tokens the rest of next_sent — cache miss, must be prefilled again
+      next_total       estimate_tokens(next_sent)
+      reuse_fraction   reuse_tokens / next_total
+      prefix_msgs      number of identical leading messages
+    """
+    import agent
+    k = common_prefix_len(prev_sent, next_sent)
+    reuse = agent.estimate_tokens(next_sent[:k]) if k else 0
+    total = agent.estimate_tokens(next_sent)
+    reprefill = max(total - reuse, 0)
+    return {"reuse_tokens": reuse, "reprefill_tokens": reprefill,
+            "next_total": total,
+            "reuse_fraction": round(reuse / total, 3) if total else 0.0,
+            "prefix_msgs": k}
 
 
 # ========== pure-dimension driver ==========
@@ -254,18 +315,30 @@ def run_pure_assertions(case: dict, history: list, records: list) -> tuple[bool,
     return all_ok, details
 
 
-# ========== amnesia driver ==========
+# ========== amnesia / detail-retrieval driver ==========
 
 def eval_amnesia(assert_groups: dict, answer: str, trace: list) -> tuple[bool, list]:
-    """Evaluate an amnesia case's named assertion groups.
+    """Evaluate named assertion groups against an answer + tool trace.
+
+    Used by both the amnesia and detail_retrieval dimensions (same shape: an answer
+    plus the tool trace it took to get there).
 
     assert_groups is e.g.
       {"remembers": [("num", "TARGET_PRICE_MEAN_600519"), ("any", ["茅台"])],
        "no_blind_search": [("trace_no_global_scan",)],
        "no_wrong_referent": [("none", ["五粮液", "000858"])]}
+
     Trace-kind assertions run against `trace`; everything else against `answer`
-    (with oracle refs resolved). Returns (all_passed, [(ok, detail)]).
+    (with oracle refs resolved). Supported trace assertions:
+      ("trace_no_global_scan",)        no blind whole-disk scan (amnesia tell)
+      ("trace_reads_file", "<needle>") some command referenced <needle> (re-read disk)
+      ("trace_no_tool",)               answered with NO tool call (it was in context)
+      ("trace_used_tool",)             at least one tool call was made
+    Returns (all_passed, [(ok, detail)]).
     """
+    # Real tool steps only (the runner appends a synthetic {"tool": "_error"} step
+    # on failure; that's not a model tool call, so exclude it from tool-count checks).
+    real_steps = [t for t in (trace or []) if t.get("tool") != "_error"]
     details: list[tuple[bool, str]] = []
     all_ok = True
     for group, assertions in assert_groups.items():
@@ -273,6 +346,16 @@ def eval_amnesia(assert_groups: dict, answer: str, trace: list) -> tuple[bool, l
             kind = a[0]
             if kind == "trace_no_global_scan":
                 ok, d = trace_no_global_scan(trace)
+            elif kind == "trace_reads_file":
+                ok, d = trace_reads_file(trace, a[1])
+            elif kind == "trace_no_tool":
+                ok = len(real_steps) == 0
+                d = ("no tool call (answered from context)" if ok
+                     else f"made {len(real_steps)} tool call(s) when none were needed")
+            elif kind == "trace_used_tool":
+                ok = len(real_steps) > 0
+                d = (f"made {len(real_steps)} tool call(s)" if ok
+                     else "made NO tool call (could not recover the cleared detail)")
             else:
                 ok, d = e2e_check._eval_one(answer or "", resolve_assertion(a))
             details.append((ok, f"[{group}] {d}"))
@@ -281,7 +364,6 @@ def eval_amnesia(assert_groups: dict, answer: str, trace: list) -> tuple[bool, l
 
 
 # ========== over-limit driver ==========
-
 def eval_over_limit(assertions: list, event_types: list[str]) -> tuple[bool, list]:
     """Evaluate an over_limit case against the event types send() actually yielded.
 
@@ -310,6 +392,56 @@ def eval_over_limit(assertions: list, event_types: list[str]) -> tuple[bool, lis
             ok = False
             details.append((ok, f"[unknown over_limit assertion '{kind}']"))
         all_ok = all_ok and ok
+    return all_ok, details
+
+
+# ========== prefix-reuse driver ==========
+
+def eval_prefix_reuse(assertions: list, stages: dict) -> tuple[bool, list]:
+    """Evaluate a prefix_reuse case against the measured stage arrays.
+
+    `stages` carries the arrays produced by the runner's two-compaction timeline:
+      sent1     array sent to the model after the 1st compaction (what gets cached)
+      grown     sent1 + appended tool traffic (a later turn, before 2nd compaction)
+      sent2     array after the 2nd compaction (what would be sent next)
+      growth    prefix_reuse(sent1, grown)   — pure-append step
+      second    prefix_reuse(grown, sent2)   — the compaction step the user asked about
+
+    Gated invariants (real bugs if broken — NOT the reuse fraction, which is just
+    reported):
+      ("prefix_append_only_on_growth",)  appending must rewrite nothing already
+            sent, so sent1 survives whole as grown's prefix (reuse == full).
+      ("prefix_measure_consistent",)     reuse + reprefill == next_total for both
+            steps (the measurement itself is sound).
+    """
+    details: list[tuple[bool, str]] = []
+    all_ok = True
+
+    def record(ok: bool, detail: str):
+        nonlocal all_ok
+        details.append((ok, detail))
+        all_ok = all_ok and ok
+
+    growth = stages["growth"]
+    second = stages["second"]
+    for a in assertions:
+        kind = a[0]
+        if kind == "prefix_append_only_on_growth":
+            # Every message of sent1 must be a byte-identical prefix of grown.
+            ok = growth["prefix_msgs"] == len(stages["sent1"])
+            record(ok, f"[append_only] growth reused {growth['prefix_msgs']}/"
+                       f"{len(stages['sent1'])} leading msgs "
+                       + ("(append rewrote nothing ✓)" if ok
+                          else "— APPEND REWROTE EARLIER MESSAGES (cache-hostile bug)"))
+        elif kind == "prefix_measure_consistent":
+            for label, m in (("growth", growth), ("second", second)):
+                ok = m["reuse_tokens"] + m["reprefill_tokens"] == m["next_total"]
+                record(ok, f"[consistent:{label}] "
+                           + ("reuse+reprefill==total ✓" if ok
+                              else f"reuse {m['reuse_tokens']} + reprefill "
+                                   f"{m['reprefill_tokens']} != total {m['next_total']}"))
+        else:
+            record(False, f"[unknown prefix_reuse assertion '{kind}']")
     return all_ok, details
 
 

@@ -91,7 +91,7 @@ shell 工具的读取评测：在最小上下文占用下准确读到目标数�
 丢失指代对象 → 全盘瞎搜。修复引入 `micro_compact()`（只清旧 tool 结果、对话逐字保留）作为第一道防线。
 本 benchmark 把那次**一次性手工重放**变成可重复的回归基准。
 
-**四个维度**（case 的 `kind` 决定走哪个执行器）：
+**七个维度**（case 的 `kind` 决定走哪个执行器）：
 
 | 维度 | dimension | 测什么 | 是否需 LLM |
 |------|-----------|--------|-----------|
@@ -99,6 +99,9 @@ shell 工具的读取评测：在最小上下文占用下准确读到目标数�
 | ② 健壮性 | `robustness` | 退化输入（全 tool / 1M token user / 孤儿 tool / 空 list …）下 `micro_compact`/`compact` 不崩、压缩后 message 序列 API 合法、幂等 | **否**（纯函数，秒级，可进 CI） |
 | ③ 长上下文 | `long_context` | 同一 needle 问题注入 0/中/高三档无关金融上下文，画准确率退化曲线。high 档刻意停在 0.75<0.8 不触 compaction，隔离"长上下文"与"压缩"两变量 | 是 |
 | ④ 跨 session 记忆 | `memory` | 写 profile 到**隔离临时目录**（绝不碰真实 `~/.mano-alto/memory`）→ 新建 Conversation 读 memory → 问需依赖 profile 的问题，看是否遵守 | 是 |
+| ⑤ 超限诚实 | `over_limit` | micro 压不动（消息太多 / 单条超大）时 `send()` 走两段式 over_limit 握手：先警告不丢内容、再按 `OVER_LIMIT_KEEP_FRACTION`(=0.2) 截断，绝不静默有损降级。断言 emit `over_limit`、不到 `final` | **否**（模型调用前 return，可进 CI） |
+| ⑥ 细节检索 | `detail_retrieval` | **真实**触发压缩后问一个细节，看模型能否找回——细节在(保留的)对话里 → 应零 tool 直接答；细节在(已清空的)tool 结果里 → 应靠保留的 tool_call 路径 shell **定向重读**落盘文件取回。检验"数据已落盘可重读"的 near-lossless 是否真成立 | 是 |
+| ⑦ 前缀复用 | `prefix_reuse` | 模拟 30k→12k→追加→第二次压缩 的时间线，**量化**第二次压缩相对增长后数组的最长公共前缀 token = daemon 能复用的 prefill，其余须重 prefill。报表上报复用比（不设阈值，暴露当前浪费，留给 append-only v2 对比）；门控不变量：纯增长只 append 绝不改写已发送内容、度量自洽 | **否**（纯度量，可进 CI） |
 
 **失忆维度的两条触发路径**（同一 case 都跑）：
 - `direct`：直接对 `convo.messages` 调 `micro_compact`/`compact`/不动 → 变量干净可控，稳定复现对照表。
@@ -106,16 +109,20 @@ shell 工具的读取评测：在最小上下文占用下准确读到目标数�
 
 **判分**（`compaction/check.py`，无 LLM judge）：复用 `end2end/check.py` 的 num/any/all/none/either 原语
 （case 写 oracle **符号**如 `LATEST_CLOSE[600519.SH]`，判分前 resolve 成真值，单一真值源），新增 compaction
-专属断言：`trace_no_global_scan`（盲搜=失忆征兆）、`api_valid`（tool↔assistant 配对）、`tool_fields_complete`、
+专属断言：`trace_no_global_scan`（盲搜=失忆征兆）、`trace_reads_file`（细节检索:命令命中落盘文件=回磁盘重读）、
+`trace_no_tool`/`trace_used_tool`（细节是否仍在上下文里）、`api_valid`（tool↔assistant 配对）、`tool_fields_complete`、
 `idempotent`、`under_context_budget`（压缩后必须落到阈值内;1M token user 压不动 → 如实 FAIL，
-不藏进特殊桶，确保优化时一眼看到）。
+不藏进特殊桶，确保优化时一眼看到）、`prefix_reuse`/`common_prefix_len`（前缀复用度量：最长公共前缀 token =
+daemon 能跳过的 prefill）。
 
 **怎么跑**（从 repo 根目录）：
 ```bash
 python3 mock/setup_mock.py                                       # 一次性，生成 workspace（~/.mano-alto/workspace，oracle 真值源）
 
-# 纯函数维度：零 LLM、零网络、秒级（CI 门禁）
+# 纯函数 / 纯度量维度：零 LLM、零网络、秒级（CI 门禁）
 python3 benchmark/compaction/run.py --dimension robustness
+python3 benchmark/compaction/run.py --dimension over_limit
+python3 benchmark/compaction/run.py --dimension prefix_reuse      # 前缀复用度量（出复用比表格）
 python3 benchmark/compaction/oracle.py     # smoke：真值表
 python3 benchmark/compaction/check.py      # 断言自检
 python3 benchmark/compaction/memory_fixtures.py   # 隔离自检（验证不碰真实 memory）
@@ -123,6 +130,7 @@ python3 benchmark/compaction/memory_fixtures.py   # 隔离自检（验证不碰�
 # LLM 维度（需 ANTHROPIC_API_KEY + 代理）
 export ANTHROPIC_API_KEY=...; export https_proxy=http://127.0.0.1:8118
 python3 benchmark/compaction/run.py --dimension amnesia --samples 3
+python3 benchmark/compaction/run.py --dimension detail_retrieval --samples 3
 python3 benchmark/compaction/run.py --dimension memory
 python3 benchmark/compaction/run.py --dimension long_context --samples 3
 python3 benchmark/compaction/run.py                              # 全部

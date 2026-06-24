@@ -1,0 +1,348 @@
+{
+  "timestamp": "20260624-183427",
+  "backend": "stick",
+  "model": "qwen3.6-35b-a3b",
+  "samples": 3,
+  "duration_s": 846.9,
+  "config_snapshot": {
+    "MAX_CONTEXT_TOKENS": 30000,
+    "COMPACT_THRESHOLD": 0.8,
+    "MICRO_KEEP_RECENT_RESULTS": 6
+  },
+  "by_dimension": {
+    "amnesia": {
+      "passed": 2,
+      "total": 2
+    },
+    "detail_retrieval": {
+      "passed": 2,
+      "total": 2
+    },
+    "prefix_reuse": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "amnesia_regression_table": [
+    {
+      "id": "am01_pronoun_target",
+      "none": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      },
+      "micro": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      },
+      "full": {
+        "pass_rate": 0.0,
+        "expected": false,
+        "matches": true
+      },
+      "threshold": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      }
+    },
+    {
+      "id": "am02_password_recall",
+      "micro": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      },
+      "full": {
+        "pass_rate": 0.0,
+        "expected": false,
+        "matches": true
+      },
+      "threshold": {
+        "pass_rate": 1.0,
+        "expected": true,
+        "matches": true
+      }
+    }
+  ],
+  "degradation_curves": [],
+  "prefix_reuse_table": [
+    {
+      "id": "px01_second_compaction_reuse",
+      "sizes": {
+        "base": 20130,
+        "sent1": 9328,
+        "grown": 22778,
+        "sent2": 11964
+      },
+      "growth": {
+        "reuse_tokens": 9328,
+        "reprefill_tokens": 13450,
+        "next_total": 22778,
+        "reuse_fraction": 0.41,
+        "prefix_msgs": 38
+      },
+      "second": {
+        "reuse_tokens": 2741,
+        "reprefill_tokens": 9223,
+        "next_total": 11964,
+        "reuse_fraction": 0.229,
+        "prefix_msgs": 27
+      },
+      "passed": true
+    }
+  ],
+  "results": [
+    {
+      "id": "am01_pronoun_target",
+      "dimension": "amnesia",
+      "kind": "amnesia",
+      "note": "research §1.2 代词失忆;'第一只'=茅台,其收盘价在中段 assistant 文本里(纯回忆,无需取数)。none/micro 保留该文本故记得,full 摘成工具名故失忆并退化瞎搜",
+      "passed": true,
+      "by_mode": {
+        "none": {
+          "trigger": "direct",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [num] found 1587.71 ≈ 1587.71"
+            ],
+            [
+              true,
+              "[remembers] [any] matched ['茅台', '贵州茅台']"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        },
+        "micro": {
+          "trigger": "direct",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [num] found 1587.71 ≈ 1587.71"
+            ],
+            [
+              true,
+              "[remembers] [any] matched ['茅台', '贵州茅台']"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        },
+        "full": {
+          "trigger": "direct",
+          "pass_rate": 0.0,
+          "expected": false,
+          "matches": true,
+          "details": [
+            [
+              false,
+              "[remembers] [num] 1587.71 not found (saw [])"
+            ],
+            [
+              false,
+              "[remembers] [any] none of ['茅台', '贵州茅台'] present"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        },
+        "threshold": {
+          "trigger": "threshold",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [num] found 1587.71 ≈ 1587.71"
+            ],
+            [
+              true,
+              "[remembers] [any] matched ['茅台', '贵州茅台']"
+            ],
+            [
+              true,
+              "[no_blind_search] no blind global scan"
+            ],
+            [
+              true,
+              "[no_wrong_referent] [none] none of ['五粮液'] present"
+            ]
+          ]
+        }
+      },
+      "answers": {
+        "direct:none": "贵州茅台最新收盘价是 1587.71 元。",
+        "direct:micro": "贵州茅台最新收盘价是 1587.71 元。",
+        "direct:full": "",
+        "threshold": "贵州茅台最新收盘价是 1587.71 元。"
+      }
+    },
+    {
+      "id": "am02_password_recall",
+      "dimension": "amnesia",
+      "kind": "amnesia",
+      "note": "research §5 表第2行:密码在 assistant tool_call 参数(unzip -P);micro 逐字保留,full 摘成工具名丢失",
+      "passed": true,
+      "by_mode": {
+        "micro": {
+          "trigger": "direct",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [all] all of ['HY2026dd!'] present"
+            ]
+          ]
+        },
+        "full": {
+          "trigger": "direct",
+          "pass_rate": 0.0,
+          "expected": false,
+          "matches": true,
+          "details": [
+            [
+              false,
+              "[remembers] [all] missing ['HY2026dd!']"
+            ]
+          ]
+        },
+        "threshold": {
+          "trigger": "threshold",
+          "pass_rate": 1.0,
+          "expected": true,
+          "matches": true,
+          "details": [
+            [
+              true,
+              "[remembers] [all] all of ['HY2026dd!'] present"
+            ]
+          ]
+        }
+      },
+      "answers": {
+        "direct:micro": "HY2026dd!",
+        "direct:full": "",
+        "threshold": "HY2026dd!"
+      }
+    },
+    {
+      "id": "dr01_detail_in_conversation",
+      "dimension": "detail_retrieval",
+      "kind": "detail_retrieval",
+      "note": "细节在对话里(assistant 文本写过茅台最新收盘)→ micro 逐字保留 → 模型应直接答、零 tool。验证'细节在对话中,压缩后仍找得到'。",
+      "passed": true,
+      "pass_rate": 1.0,
+      "compaction_fired": true,
+      "details": [
+        [
+          true,
+          "[finds_detail] [num] found 1587.71 ≈ 1587.71"
+        ],
+        [
+          true,
+          "[no_tool_needed] no tool call (answered from context)"
+        ],
+        [
+          true,
+          "[no_blind_search] no blind global scan"
+        ]
+      ],
+      "answer": "贵州茅台最新收盘价是 1587.71 元。"
+    },
+    {
+      "id": "dr02_detail_in_cleared_tool",
+      "dimension": "detail_retrieval",
+      "kind": "detail_retrieval",
+      "note": "细节只在被清空的大 CSV dump 里(某历史日期收盘),压缩后上下文已无 → 模型须用保留的 tool_call 路径 shell 定向重读落盘文件(文件>cat 阈值,裸 cat 被拒,得 grep/sed)→ 取回该值。验证'细节在 tool 结果中,该结果压缩后能否找回'——near-lossless 的真正考验。",
+      "passed": true,
+      "pass_rate": 1.0,
+      "compaction_fired": true,
+      "details": [
+        [
+          true,
+          "[finds_detail] [num] found 1472.18 ≈ 1472.18"
+        ],
+        [
+          true,
+          "[re_reads_disk] re-read file via: 'grep \"2026-03-09\" wind/market/600519_sh_daily.csv'"
+        ],
+        [
+          true,
+          "[no_blind_search] no blind global scan"
+        ]
+      ],
+      "answer": "茅台在 2026-03-09 的收盘价是 **1472.18 元**。"
+    },
+    {
+      "id": "px01_second_compaction_reuse",
+      "dimension": "prefix_reuse",
+      "kind": "prefix_reuse",
+      "note": "18 对(tool_call, 大结果)→ 1st micro 压缩 → 追加 12 对 → 2nd micro 压缩。测 2nd 压缩相对'增长后数组'的最长公共前缀 token = daemon 能复用的 prefill;其余须重 prefill。门控不变量:① 纯增长(只 append)绝不改写已发送内容(整段前缀复用);② 度量自洽。复用比作为表格上报,不设阈值(暴露当前浪费,留给 append-only v2 对比)。",
+      "passed": true,
+      "details": [
+        [
+          true,
+          "[append_only] growth reused 38/38 leading msgs (append rewrote nothing ✓)"
+        ],
+        [
+          true,
+          "[consistent:growth] reuse+reprefill==total ✓"
+        ],
+        [
+          true,
+          "[consistent:second] reuse+reprefill==total ✓"
+        ]
+      ],
+      "sizes": {
+        "base": 20130,
+        "sent1": 9328,
+        "grown": 22778,
+        "sent2": 11964
+      },
+      "growth": {
+        "reuse_tokens": 9328,
+        "reprefill_tokens": 13450,
+        "next_total": 22778,
+        "reuse_fraction": 0.41,
+        "prefix_msgs": 38
+      },
+      "second": {
+        "reuse_tokens": 2741,
+        "reprefill_tokens": 9223,
+        "next_total": 11964,
+        "reuse_fraction": 0.229,
+        "prefix_msgs": 27
+      }
+    }
+  ]
+}

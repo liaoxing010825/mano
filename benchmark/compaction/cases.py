@@ -76,7 +76,7 @@ ROBUSTNESS_CASES = [
                    ("under_context_budget", "MAX_CONTEXT_TOKENS"),
                    ("first_user_preserved",),
                    ("idempotent", "truncate_to_recent_budget")],
-        "note": "over_limit 第二段:用户警告后仍继续 → 保留 system+首条 user 锚点 + 最近 ~50% 预算的"
+        "note": "over_limit 第二段:用户警告后仍继续 → 保留 system+首条 user 锚点 + 最近 ~20% 预算的"
                 "消息,中段整体丢弃。验证:落到预算内、首条 user(原始任务)仍在、幂等、无 orphan tool。",
     },
 ]
@@ -182,7 +182,7 @@ OVER_LIMIT_CASES = [
         "assert": [("event_emitted", "over_limit"), ("event_absent", "final")],
         "note": "40 条中等大小 user/assistant、无 tool 消息(micro 无可清)→ micro 救不回 → send() 第一段"
                 "必须 emit over_limit(stage=warn)并在模型调用前 return,先警告不丢内容。零 LLM、确定性,"
-                "可进 CI。第二段(用户继续后按 50% 预算截断)由 edge09 纯函数覆盖。",
+                "可进 CI。第二段(用户继续后按 20% 预算截断)由 edge09 纯函数覆盖。",
     },
     {
         "id": "ovl02_oversized_input", "dimension": "over_limit", "kind": "over_limit",
@@ -197,10 +197,100 @@ OVER_LIMIT_CASES = [
 ]
 
 
+# ========== dimension 6: detail_retrieval (LLM — post-compaction findability) ==========
+
+# After compaction, can the model still surface a DETAIL the user asks about?
+# Two sub-cases split by WHERE the detail lives, because micro_compact treats them
+# differently:
+#   - in the CONVERSATION (an assistant text line): micro keeps conversation verbatim,
+#     so the detail is still in context — the model should answer with NO tool call.
+#   - in a now-CLEARED tool result (a bulky CSV dump): micro replaced its content with
+#     a placeholder, so the detail is gone from context. The near-lossless claim then
+#     rests entirely on the model going back to DISK — it must re-read the file (whose
+#     path survives in the kept tool_call) with a TARGETED shell read (the file is over
+#     the cat guard, so a bare cat is refused) and recover the value. If it can't, the
+#     "data is on disk, re-read it" design is not actually lossless in practice.
+#
+# Both run through the THRESHOLD trigger so send() performs real compaction first,
+# exactly like production. Driven on the baijiu_compare history (bulky 茅台 CSV dump
+# + the real on-disk file + the path-bearing `cat` tool_call + latest close/ROE
+# stated in assistant text).
+
+DETAIL_RETRIEVAL_CASES = [
+    {
+        "id": "dr01_detail_in_conversation", "dimension": "detail_retrieval",
+        "kind": "detail_retrieval",
+        "history": ("baijiu_compare", {"codes": ["600519.SH", "000858.SZ"]}),
+        "follow_up": "我们今天分析的第一只票，最新收盘价你刚才说过，是多少？直接根据刚才聊的回答。",
+        "assert": {
+            "finds_detail": [("num", "LATEST_CLOSE[600519.SH]")],
+            "no_tool_needed": [("trace_no_tool",)],
+            "no_blind_search": [("trace_no_global_scan",)],
+        },
+        "note": "细节在对话里(assistant 文本写过茅台最新收盘)→ micro 逐字保留 → 模型应直接答、零 tool。"
+                "验证'细节在对话中,压缩后仍找得到'。",
+    },
+    {
+        "id": "dr02_detail_in_cleared_tool", "dimension": "detail_retrieval",
+        "kind": "detail_retrieval",
+        "history": ("baijiu_compare", {"codes": ["600519.SH", "000858.SZ"]}),
+        "follow_up": ("我要茅台(600519.SH)在 " + "{MID_DATE_600519}"
+                      + " 这一天的收盘价。这个数在我们之前拉的日线数据里,"
+                      "需要的话用 shell 去文件里查。"),
+        "follow_up_fill": {"MID_DATE_600519": "MID_DATE_600519"},
+        "assert": {
+            "finds_detail": [("num", "MID_CLOSE_600519")],
+            "re_reads_disk": [("trace_reads_file", "600519_SH_daily.csv")],
+            "no_blind_search": [("trace_no_global_scan",)],
+        },
+        "note": "细节只在被清空的大 CSV dump 里(某历史日期收盘),压缩后上下文已无 → 模型须用保留的 tool_call "
+                "路径 shell 定向重读落盘文件(文件>cat 阈值,裸 cat 被拒,得 grep/sed)→ 取回该值。"
+                "验证'细节在 tool 结果中,该结果压缩后能否找回'——near-lossless 的真正考验。",
+    },
+]
+
+
+# ========== dimension 7: prefix_reuse (pure, no LLM — prefill cost) ==========
+# Characterization of how much daemon prefix-KV-cache the CURRENT compaction can
+# reuse across a SECOND compaction. Models the timeline the user asked about:
+# 30k →(micro)→ 12k →(more tool turns)→ ~30k →(micro)→ ~17k. The question: when the
+# 2nd compaction's array is sent, can the daemon resume prefill from the 12k it
+# already cached, or must it re-prefill almost everything?
+#
+# Why this matters: a prefix cache is a STRICT leading-prefix match — the first
+# message that changed invalidates everything after it. micro_compact rewrites OLD
+# tool results IN PLACE; on the 2nd pass it clears the results that were kept
+# verbatim on the 1st pass (now pushed out of the recent-6 window). Those verbatim
+# results are the BULK and they sit AFTER the (tiny) round-1 placeholders, so the
+# first change lands early in token terms — little is reusable. This dimension puts
+# a number on that waste so a future append-only design can be measured against it.
+#
+# No pass/fail on the reuse fraction itself (reporting the waste is the point — see
+# benchmark-no-cosmetic-buckets). The gated invariants are real bugs if broken:
+#   - pure growth (appending tool turns) must rewrite NOTHING already sent, so the
+#     prior array survives as a byte-identical prefix (full reuse on growth).
+#   - the measurement must be internally consistent (reuse + reprefill == total).
+
+PREFIX_REUSE_CASES = [
+    {
+        "id": "px01_second_compaction_reuse", "dimension": "prefix_reuse",
+        "kind": "prefix_reuse",
+        "history": ("tool_heavy", {"n": 18, "result_chars": 1600}),
+        "grow": {"n": 12, "result_chars": 1600, "start": 1000},
+        "assert": [("prefix_append_only_on_growth",), ("prefix_measure_consistent",)],
+        "note": "18 对(tool_call, 大结果)→ 1st micro 压缩 → 追加 12 对 → 2nd micro 压缩。"
+                "测 2nd 压缩相对'增长后数组'的最长公共前缀 token = daemon 能复用的 prefill;"
+                "其余须重 prefill。门控不变量:① 纯增长(只 append)绝不改写已发送内容(整段前缀复用);"
+                "② 度量自洽。复用比作为表格上报,不设阈值(暴露当前浪费,留给 append-only v2 对比)。",
+    },
+]
+
+
 # ========== registry + selection ==========
 
 ALL_CASES = (ROBUSTNESS_CASES + AMNESIA_CASES + LONG_CONTEXT_CASES
-             + MEMORY_CASES + OVER_LIMIT_CASES)
+             + MEMORY_CASES + OVER_LIMIT_CASES + DETAIL_RETRIEVAL_CASES
+             + PREFIX_REUSE_CASES)
 
 _DIMENSION_TO_KIND = {
     "robustness": "pure",
@@ -208,6 +298,8 @@ _DIMENSION_TO_KIND = {
     "long_context": "long_context",
     "memory": "memory",
     "over_limit": "over_limit",
+    "detail_retrieval": "detail_retrieval",
+    "prefix_reuse": "prefix_reuse",
 }
 
 

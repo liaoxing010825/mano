@@ -158,9 +158,13 @@ MAX_SINGLE_INPUT_TOKENS = 10000
 # continuing will drop older context; if the user sends anyway, it keeps the most
 # recent messages whose token sum fills this fraction of MAX_CONTEXT_TOKENS (plus
 # the system prompt + first user message as anchors) and drops the middle wholesale
-# — no lossy one-line summary, just an honest, user-acknowledged cut. 0.5 leaves
-# headroom under the 0.8 water line so the next few turns don't immediately re-trip.
-OVER_LIMIT_KEEP_FRACTION = 0.5
+# — no lossy one-line summary, just an honest, user-acknowledged cut. 0.2 keeps only
+# the most recent ~20%: it drops far more than 0.5, but that is deliberate — the
+# dropped data is on disk and re-readable with shell, and a smaller keep leaves much
+# more headroom under the 0.8 water line so the next several turns don't re-trip the
+# cut (each re-trip is a fresh full prefill on-device, ~20s at 12k). The recent tail
+# the model actually needs is small; the bulk that pushed us over was old tool output.
+OVER_LIMIT_KEEP_FRACTION = 0.2
 MAX_OUTPUT_CHARS = 4000         # shell output truncation threshold (chars, hard cap)
 # When output exceeds MAX_OUTPUT_CHARS we keep the HEAD and the TAIL (the tail
 # often holds grep hits / the error / the final summary line) and drop the

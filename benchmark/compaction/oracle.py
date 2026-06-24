@@ -73,6 +73,20 @@ _BAIJIU = ("600519.SH", "000858.SZ", "002304.SZ",
 LATEST_CLOSE: dict[str, float] = {c: _read_market(c)[-1]["close"] for c in _BAIJIU}
 LATEST_DATE: str = _read_market("600519.SH")[-1]["date"]
 
+# A close from the MIDDLE of a code's daily CSV — a detail that lives ONLY inside a
+# bulky tool dump (not in any conversation text). After micro_compact clears that
+# dump, answering this requires re-reading the on-disk file with shell. Used by the
+# detail_retrieval dimension. Keyed (code -> {date, close}); the date is the lookup
+# the model must grep for, the close is the oracle answer.
+def _mid_row(code: str) -> dict:
+    rows = _read_market(code)
+    return rows[len(rows) // 2]
+
+
+MID_ROW_600519 = _mid_row("600519.SH")
+MID_DATE_600519: str = MID_ROW_600519["date"]
+MID_CLOSE_600519: float = MID_ROW_600519["close"]
+
 _FUND = _read_json("wind", "fundamentals.json")
 ROE_BY_CODE: dict[str, float] = {k: v["roe_ttm"] for k, v in _FUND.items()}
 MKT_CAP_BY_CODE: dict[str, float] = {k: v["mkt_cap_亿"] for k, v in _FUND.items()}
@@ -95,6 +109,8 @@ _SCALARS: dict[str, object] = {
     "TARGET_PRICE_MEAN_600519": TARGET_PRICE_MEAN_600519,
     "TARGET_PRICE_MEAN_000858": TARGET_PRICE_MEAN_000858,
     "LATEST_DATE": LATEST_DATE,
+    "MID_DATE_600519": MID_DATE_600519,
+    "MID_CLOSE_600519": MID_CLOSE_600519,
 }
 # Indexed maps a case may reference as ("num", "<MAP>[<key>]").
 _MAPS: dict[str, dict] = {

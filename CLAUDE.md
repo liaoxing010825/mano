@@ -226,7 +226,7 @@ cd data && QUANT_MODE=mock uv run ../skills/kronos/scripts/predict.py predict --
 - **compaction（规则压缩，不调模型）**：超 80% 水位时 `micro_compact()` 清旧 tool 结果（保留对话与 tool_call 命令，
   最近 N 条逐字留），对齐消息边界避免拆散 assistant(tool_calls)↔tool 导致接口 400。仍超硬上限 `MAX_CONTEXT_TOKENS` 时走
   **两段式 over_limit 握手**：① 先 `over_limit`(`stage=warn`) 告知"继续会丢更早内容"、不丢内容即结束；② 用户仍继续则
-  `truncate_to_recent_budget()` 保留 system+首条 user + 最近 `OVER_LIMIT_KEEP_FRACTION`(=0.5) 预算的消息、中段整体丢弃。
+  `truncate_to_recent_budget()` 保留 system+首条 user + 最近 `OVER_LIMIT_KEEP_FRACTION`(=0.2) 预算的消息、中段整体丢弃。
   状态由 `_over_limit_pending` 跨 send 维持。有损的 `compact()` 已移出自动路径（保留作 benchmark `full` 基线 / 手动入口）。
 - **assistant 消息**：手动重建 dict（不用 `model_dump()`），避免 None 字段（function_call/audio）触发兼容接口报错。
 - **tool_trace**：每次 tool 调用都记录（tool / args / parse_ok / result 预览），供未来 eval 层分析。

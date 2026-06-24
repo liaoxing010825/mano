@@ -152,6 +152,37 @@ def _many_plain_turns(n: int = 40, chars: int = 800) -> list[dict]:
     return h
 
 
+def _tool_heavy(n: int = 18, result_chars: int = 1600, start: int = 0) -> list[dict]:
+    """A file-driven session: pairs of (assistant tool_call, BULKY tool result).
+
+    This is the realistic shape micro_compact targets — the bulk of context is old
+    tool OUTPUT, not conversation. Used by the prefix_reuse dimension to model the
+    30k→12k→(grow)→17k timeline: build once, micro-compact (1st), append more tool
+    traffic via `start`, micro-compact again (2nd), then measure how much of the 1st
+    compacted array survives as a byte-identical prefix into the 2nd.
+
+    `start` offsets the call-id / content numbering so appended traffic is distinct
+    from the original (a real later turn never reuses an earlier tool_call_id). The
+    assistant tool_call carries a small, high-value COMMAND (the path to re-read);
+    the tool result is the bulky dump micro will later clear."""
+    h = [_SYS, {"role": "user", "content": "帮我把白酒板块的数据都拉一遍做晨会。"}]
+    for i in range(start, start + n):
+        cid = f"th{i}"
+        h.append(_call(cid, "shell", f'{{"command": "cat wind/market/stk_{i}.csv"}}'))
+        h.append(_result(cid, "shell", f"row-{i} " + ("数" * result_chars)))
+    return h
+
+
+def grow_with_tool_traffic(messages: list, n: int, result_chars: int = 1600,
+                           start: int = 1000) -> list[dict]:
+    """Append `n` fresh (assistant tool_call, bulky tool result) pairs to an existing
+    history — models later turns adding more tool output, pushing context back over
+    the water line after a prior compaction. The appended traffic uses a high `start`
+    offset so its call-ids never collide with the original's."""
+    extra = _tool_heavy(n=n, result_chars=result_chars, start=start)[2:]  # drop sys+user
+    return messages + extra
+
+
 _BUILDERS = {
     "all_tool_messages": lambda **kw: _all_tool_messages(kw.get("n", 12)),
     "one_huge_user": lambda **kw: _one_huge_user(kw.get("chars", 1_000_000)),
@@ -162,6 +193,8 @@ _BUILDERS = {
     "orphan_tool_then_recleared": lambda **kw: _orphan_tool_then_recleared(),
     "view_image_list_content": lambda **kw: _view_image_list_content(),
     "many_plain_turns": lambda **kw: _many_plain_turns(kw.get("n", 40), kw.get("chars", 800)),
+    "tool_heavy": lambda **kw: _tool_heavy(kw.get("n", 18), kw.get("result_chars", 1600),
+                                           kw.get("start", 0)),
 }
 
 
