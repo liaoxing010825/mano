@@ -75,7 +75,9 @@ python benchmark/end2end/run.py --n 4              # 只跑前 4 个
 | `efficiency` | 4 | 用最少调用完成,诊断型,看 `tool_calls_median` | ABC/BFCL trade-off |
 
 > **设计红线（ABC 论文）**：trace 维度必须确保"trivial agent"(不调工具/乱调)会 FAIL,否则维度无区分度。
-> 例如 `tsel03`(该 0 调用却乱调)、`mp01`(该追问却动手)都会被正确判失败。
+> 例如 `tsel03`(该 0 调用却乱调)、`mp01`(该追问却动手取数)都会被正确判失败。
+> 注意 `tool_calls_le` 只数 **effectful** 调用——加载 skill 是无副作用的渐进式披露,不计入,所以
+> "加载 skill 后正确反问"能通过 `le 0`,只有真正 fetch/shell 才算动手(2026-06-24 修正,见历史结果)。
 > **教训**：trace/artifact 断言**不可绑死单一实现路径**(测能力不测实现)——M50 用 file-search 检索研报、
 > 自写 python normalize 都是合法等效路径,应用 `either` 接受,或把目标写进 prompt 让产物路径确定。
 
@@ -172,8 +174,17 @@ python benchmark/end2end/check.py        # smoke:三族断言原语自检,打印
 - `results/end2end/20260610-163637.json` — 反幻觉 9 类 **18/19 (95%)**（扩充前基线）。唯一 red 是 `mt02`
   (多轮加票 PE 分位对比,真实弱点,非 benchmark bug)。基线(skill 重构前)`20260609-180706.json` 为 11/18 (61%)。
   分析见 `research/2026-06-10-hallucination-benchmark.md`。
-- `results/end2end/expanded-baseline-stick.json` — 扩充后端侧 M50 首个全量 **37/49**（单 sample）。失败分析
-  (假阴性已修 / 真实弱点保留)见 `research/2026-06-23-agent-eval-cases-plan.md`。
+- `results/end2end/expanded-baseline-stick.json` — 扩充后端侧 M50 首个全量 **37/49**（单 sample）。
+- `results/end2end/20260624-173348.json` / `20260624-192259.json` — 同模型同套 case 的两次复跑，
+  **43/49** 与 **47/49**。一批 wind/kronos SKILL.md 描述重写 + prompt + 评测器修复把成绩从
+  **37 → 47（+10）** 推上去（43 是中途快照），逐 case 根因与归因见
+  `research/2026-06-25-end2end-benchmark-driven-fixes.md`。三段分别修好的 case：
+  - **37→43（11 个，主要 skill 描述）**：as04/orch03/orch05/orch06/tsel05/xd01（用对 wind action）、
+    cp01/orch06（TTM≠全年）、mf02（指数无目标价）、as01/as02（kronos normalize）、mt01（评测口径）。
+  - **43→47（6 个）**：评测器假阴性 mp01/as03/orch04 + 模型指令 orch08/mt02 + as04 取数验证闭环。
+  - **遗留 2 个真实弱点**：`mp04`（缺参数仍硬搜 7 次）、`ms02`（宇宙外标的死磕 22 次撞 MAX_TURNS）——
+    端侧模型"停不下来/不认边界",防抖动机制按命令字符串判重挡不住语义抖动，详见上述 research。
+  > samples=1，单 case 翻转可能含抽样噪声（如 mt02 在 37 pass / 43 fail）；净通过数趋势可信。
 
 ## 已知不在范围
 
