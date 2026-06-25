@@ -537,7 +537,7 @@ function EmptyState({ onPick }: { onPick: (q: string) => void }) {
 
       {/* Dark logo divider between examples and input */}
       <div className="boot-line flex justify-center mt-8 mb-2" style={delay()}>
-        <img src="/mano-alto-logo-gray.svg" alt="MANO·ALTO" className="w-full max-w-[340px] opacity-30" />
+        <img src="/mano-alto-logo-web.svg" alt="MANO·ALTO" className="w-full max-w-[340px]" />
       </div>
     </div>
   );

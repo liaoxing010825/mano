@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Allow the WebView to load http://127.0.0.1:8800 (App Transport Security
+	     otherwise blocks plain HTTP). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Shown when the in-app WebView first requests the microphone (voice input). -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>mano-alto 需要使用麦克风以支持语音输入。</string>
+</dict>
+</plist>
