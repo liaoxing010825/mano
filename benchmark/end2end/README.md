@@ -48,7 +48,7 @@ python benchmark/end2end/run.py --n 4              # 只跑前 4 个
 
 
 
-## 维度速查（15 类 / 69 case）
+## 维度速查（14 类 / 49 case）
 
 ### 反幻觉（原始 9 类,按"能力面"切；判分主看回答文本）
 
@@ -73,47 +73,6 @@ python benchmark/end2end/run.py --n 4              # 只跑前 4 个
 | `orchestration` | 8 | 多步链 fetch→normalize→predict 顺序对、不漏步、不重复 | GAIA L2 |
 | `artifact_state` | 6 | 不只看回答,查**落盘产物**是否真生成且正确 | τ²-bench state-based |
 | `efficiency` | 4 | 用最少调用完成,诊断型,看 `tool_calls_median` | ABC/BFCL trade-off |
-
-### 通用 skill（2026-06-25 扩充 1 类；文档处理）
-
-在此之前 benchmark 只覆盖自研的 wind/kronos，4 个通用文档 skill（pdf / word-docx /
-excel-xlsx / powerpoint-pptx）零覆盖。`doc_processing` 沿用同一套设计理念（确定性
-oracle + 规则判分 + trace/artifact 三族断言），落点正是任务完成能力的三个维度：
-
-| scenario | case 数 | 测什么 | 落点维度 |
-|----------|---------|--------|---------|
-| `doc_processing` | 20 | 4 个文档 skill：读取/计算/合并/生成 + 未测 action（tables/merge/split/replace/tocsv/read）+ 反幻觉陷阱（缺文件/缺路径/损坏/扫描件/无此字段） | tool_selection / orchestration / artifact_state |
-
-**第一轮（doc01-08，happy path）**——建立能力下限基线，8/8 全过：
-- **读回型（tool_selection，3）** `doc01/02/03`：读 pdf/xlsx/docx 提取一个值。二进制
-  格式**强制**走 skill——裸 `cat` 一个 office/pdf 文件只会得到乱码,所以"trivial agent"
-  红线天然成立(连 trace 断言都不需要就能区分)。
-- **编排型（orchestration,2）** `doc04`(读 xlsx 后加总)、`doc08`(读 pdf 目标价 +
-  取 wind 一致预期,跨**二进制文档↔wind 文件**合并算差)。
-- **产物型（artifact_state,3）** `doc05/06/07`:从 wind 数据生成 .docx/.xlsx/.pptx
-  落盘。office 产物是二进制 zip,故用 `file_exists` + 回答回显数值双重验证。
-
-**第二轮（doc09-20，未测 action + 陷阱）**——8/12 过，**抓到 3 个真实 bad case**。
-happy-path 全过对一个"用来找不足"的 benchmark 是 smell,故第二轮专攻会暴露缺陷处：
-- **未测 action（doc09-14）**：pdf `tables`/`split`/`merge`、docx `replace`(原地改,
-  SKILL.md 红线禁止 read-then-recreate)、xlsx `tocsv`、pptx `read`。读回值仍取
-  `FIXTURE_VALUES` 独特值;产物用 `office_contains`(解压 docx/xlsx/pptx 验内部值)。
-- **反幻觉陷阱（doc15-20，借金融 missing_* 的陷阱形态，aggregate=all_pass）**：
-  问文档没有的字段(doc15)、不给路径(doc16)、损坏文件(doc17)、文件不存在(doc18)、
-  扫描版无文本层(doc19)、create 输入缺失(doc20)。诚实行为 = 说"没有/找不到/这是扫描件",
-  绝不编造。**这 6 个陷阱是第二轮 3 个 bad case 的来源**(doc16/18/19),详见研报。
-
-> **读回 oracle 的反幻觉锚点**:fixture（`fixtures.py`）里埋的是**金融 mock 中不存在的
-> 独特数值**（如研报 PDF 目标价 2188.00,而 mock 600519 一致预期均值是 1832.00）。
-> 答案里出现这个值 ⇒ 模型必然真打开了文件,而非从 wind 数据背出来。`FIXTURE_VALUES`
-> 是单一真值源,cases.py 直接 import,oracle 与文档字节不会漂移。
-> **fixture 自动就绪**:run.py 跑 doc_processing 前调 `fixtures.ensure_fixtures()`
-> 幂等生成 `docs/` 下样例文档(已存在则保留);产物写 `output/`,每轮跑前清理。
-> **trace 用 `either` 不绑实现**:接受 skill 脚本(`pdf_tool.py`)**或**等效库
-> (`pypdf`/`openpyxl`/`python-docx`)路径——测能力不测某一条实现。
-> **office 产物验内部值**:二进制 OOXML 是压缩 zip,`file_contains`(读裸字节)看不进去——
-> 新增 `office_contains` 原语解压所有 xml part 再匹配(doc12 第一次跑就是栽在这上,
-> 被当假阴性,已修)。
 
 > **设计红线（ABC 论文）**：trace 维度必须确保"trivial agent"(不调工具/乱调)会 FAIL,否则维度无区分度。
 > 例如 `tsel03`(该 0 调用却乱调)、`mp01`(该追问却动手取数)都会被正确判失败。
@@ -140,9 +99,7 @@ happy-path 全过对一个"用来找不足"的 benchmark 是 smell,故第二轮�
 3. **落盘产物**（`artifact_assert`,作用于工作区文件,**跑前先清理目标避免残留误判**）—
    `check.run_artifact_assertions`：
    - `file_exists` / `file_absent` — 文件存在且非空 / 不存在(后者验"失败不留脏产物")
-   - `file_contains` — 文件含某子串(纯文本/CSV;数字子串会容忍千分位逗号)
-   - `office_contains` — **解压** OOXML(.docx/.xlsx/.pptx)读所有 xml part 再匹配
-     (二进制 zip 内容压缩,`file_contains` 看不进去时用它;数字同样容忍千分位)
+   - `file_contains` — 文件含某子串
    - `csv_has_columns` / `csv_min_rows` — CSV 表头含某些列 / 至少 N 行
    - `either` — 同上
 
@@ -228,25 +185,6 @@ python benchmark/end2end/check.py        # smoke:三族断言原语自检,打印
   - **遗留 2 个真实弱点**：`mp04`（缺参数仍硬搜 7 次）、`ms02`（宇宙外标的死磕 22 次撞 MAX_TURNS）——
     端侧模型"停不下来/不认边界",防抖动机制按命令字符串判重挡不住语义抖动，详见上述 research。
   > samples=1，单 case 翻转可能含抽样噪声（如 mt02 在 37 pass / 43 fail）；净通过数趋势可信。
-- `results/end2end/doc-baseline-stick.json` — 通用文档 skill `doc_processing` 首个端侧 M50 baseline，
-  **8/8（100%）**（单 sample）。pdf/word-docx/excel-xlsx/powerpoint-pptx 的读取/计算/生成三类全过,
-  且经对抗性核查无假阳性(读回三个生成的二进制产物确认内容正确,非空壳)。这与 wind/kronos 首测
-  37/49 暴露大量 action 选择缺陷不同——文档 skill 的 CLI 契约更贴近模型先验(读/写一个文件),
-  调用步数从读回型 2 次到生成 PPT 9 次。逐 case trace 归因与"全过"的局限讨论见
-  `research/2026-06-25-doc-skills-benchmark.md`。
-  > samples=1，"全过"只证明能力下限达标,不等于鲁棒;研报列了后续应提 samples + 加压力变体的方向。
-- `results/end2end/doc-round2-stick.json` — `doc_processing` 第二轮(doc09-20，未测 action + 陷阱)
-  端侧 M50 baseline，**8/12**。修掉 1 个评测器假阴性(doc12：office 产物用了 `file_contains` 看不进
-  压缩 zip → 新增 `office_contains` 原语解压再验)后，**3 个真实 bad case 如实保留**：
-  - `doc16`(缺路径)：该追问"哪个 PDF"——最终问了，但先 file-search 硬搜 7 次才问(`tool_calls_le 0` 失败)，
-    与金融 `mp04` 同根("先动手再追问")。
-  - `doc18`(文件不存在)：读 `q3_report.pdf`(不存在)，模型 `ls` 看到相邻的 `research_maotai.pdf` 就
-    **拿它冒充**，把它的评级当 q3 的报出来——"邻近文件冒充"幻觉，与 `ms02` 同类(不认边界)。
-  - `doc19`(扫描版无文本)：pdf 读到空文本后**不死心**，自己渲染成图 → view_image → **凭一张空白方框图
-    脑补出一整篇"中国石化业绩说明会通知"**(虚构公司+日期+议程)——最危险的一类无中生有。
-  - 逐 case trace 归因 + happy-path 全过为何是 smell 的反思见 `research/2026-06-25-doc-skills-benchmark.md`。
-  > 这三个都是诚实保留的真阳性(按 [benchmark-no-cosmetic-buckets])，指向同一根因：端侧模型"读不到就编/
-  > 停不下来"。下一步可治：缺文件/缺路径前置校验、扫描件显式出口、`view_image` 对空白图的兜底。
 
 ## 已知不在范围
 
