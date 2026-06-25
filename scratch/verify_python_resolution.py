@@ -3,6 +3,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from tools.shell_tool import tool_shell, _build_shell_env  # noqa: E402
+from config import SHELL_CWD  # noqa: E402
 
 print("=== 1. shell tool 子环境里 python/python3/uv 解析到哪 (shim 已前置) ===")
 print(tool_shell({"command": "for n in python python3 uv; do printf '%s -> ' \"$n\"; command -v \"$n\" || echo '(missing)'; done"}))
@@ -25,7 +26,7 @@ minimal["PATH"] = shim + os.pathsep + bashdir
 r = subprocess.run([r"C:\Program Files\Git\bin\bash.exe", "-c",
                     "command -v python3 && python3 -c 'print(42)'"],
                    capture_output=True, text=True, encoding="utf-8", env=minimal,
-                   cwd=os.path.join(os.path.dirname(__file__), "..", "data"))
+                   cwd=SHELL_CWD)
 print("   stdout:", r.stdout.strip())
 print("   stderr:", r.stderr.strip() or "(none)")
 

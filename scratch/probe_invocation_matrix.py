@@ -11,10 +11,10 @@ HERE = os.path.dirname(__file__)
 ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, ROOT)
 from tools.shell_tool import _build_shell_env, _python_shim_dir  # noqa: E402
-from config import SHELL_PYTHON  # noqa: E402
+from config import SHELL_PYTHON, SHELL_CWD  # noqa: E402
 
 BASH = r"C:\Program Files\Git\bin\bash.exe"
-DATA = os.path.join(ROOT, "data")
+DATA = SHELL_CWD  # the agent workspace (~/.mano-alto/workspace), the shell cwd
 
 # a trivial PEP723-style script (no third-party deps) the forms will invoke
 script = os.path.join(DATA, "_probe_script.py")

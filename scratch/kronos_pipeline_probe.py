@@ -14,16 +14,21 @@ import sys
 
 import pandas as pd
 
+# Resolve the agent workspace (~/.mano-alto/workspace) where the wind skill writes
+# its CSVs; fall back to MANO_ALTO_DATA env if config can't be imported.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    from config import DATA_DIR as _WORKSPACE
+except Exception:
+    _WORKSPACE = os.environ.get("MANO_ALTO_DATA") or os.getcwd()
+
 # Make the Kronos package importable.
 KRONOS_DIR = "/Users/mlamp/Projects/Kronos"
 sys.path.insert(0, KRONOS_DIR)
 
 from model import Kronos, KronosTokenizer, KronosPredictor  # noqa: E402
 
-WIND_CSV = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "data", "wind", "market", "600519_SH_daily.csv",
-)
+WIND_CSV = os.path.join(_WORKSPACE, "wind", "market", "600519_SH_daily.csv")
 PRED_LEN = 5          # forecast horizon (trading days)
 LOOKBACK_MAX = 512    # Kronos-small/base context limit
 

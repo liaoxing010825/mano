@@ -1,7 +1,7 @@
 """setup_legal.py — generate mock due-diligence documents for the labeling demo.
 
-Writes a small corpus of Chinese contracts (.docx) under data/legal/contracts/,
-plus a ground-truth labels file (data/legal/labels_truth.json) used as the ORACLE
+Writes a small corpus of Chinese contracts (.docx) under <workspace>/legal/contracts/,
+plus a ground-truth labels file (<workspace>/legal/labels_truth.json) used as the ORACLE
 to score the labeling skill's accuracy.
 
 Each contract is built from a template skeleton + deterministic parameters, with

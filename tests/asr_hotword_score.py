@@ -61,7 +61,13 @@ def load_hotwords(securities_csv: str) -> list:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--workdir", required=True, help="dir holding c1.wav ... c4.wav")
-    ap.add_argument("--securities", default="data/wind/securities.csv")
+    # securities.csv lives in the agent workspace (MANO_ALTO_DATA), not the repo.
+    _default_sec = os.path.join(
+        os.environ.get("MANO_ALTO_DATA")
+        or os.path.join(os.path.expanduser("~"), ".mano-alto", "workspace"),
+        "wind", "securities.csv",
+    )
+    ap.add_argument("--securities", default=_default_sec)
     args = ap.parse_args()
 
     hotwords = load_hotwords(args.securities)

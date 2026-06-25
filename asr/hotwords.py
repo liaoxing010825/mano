@@ -17,7 +17,8 @@ This module keeps the whole hotword seam in one file so that, if/when official
 support lands, only build_hotwords()/format_for_model() change — callers
 (asr_daemon._generate) stay untouched. The jargon vocabulary itself lives in the
 user-editable asr/hotwords.txt (one term per line); stock names load from
-data/wind/securities.csv. Neither requires touching code.
+securities.csv under the agent workspace (wind/securities.csv). Neither requires
+touching code.
 """
 import csv
 import os
@@ -29,9 +30,14 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 # terms a research analyst dictates. Editable without touching code.
 _JARGON_FILE = os.environ.get("ASR_HOTWORDS_FILE", os.path.join(_HERE, "hotwords.txt"))
 
-# Where stock names are sourced from. Same securities master the wind skill uses.
+# Where stock names are sourced from. Same securities master the wind skill uses,
+# which now lives in the agent's WORKSPACE (~/.mano-alto/workspace), NOT the repo.
+# Prefer MANO_ALTO_DATA (the workspace path, injected by server.py when it spawns
+# the ASR daemon); fall back to the legacy repo-relative path only for a bare
+# standalone run with no env set.
 _DEFAULT_CSV = os.path.join(
-    os.path.dirname(_HERE), "data", "wind", "securities.csv",
+    os.environ.get("MANO_ALTO_DATA") or os.path.join(os.path.dirname(_HERE), "data"),
+    "wind", "securities.csv",
 )
 
 # The official mano-asr CLI prepends this marker to the hotword list

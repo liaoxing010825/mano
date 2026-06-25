@@ -38,7 +38,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-# The shell tool's cwd is data/, so relative --in/--out land under data/.
+# The shell tool's cwd is the workspace, so relative --in/--out land under it.
 DATA_DIR = os.environ.get("MANO_ALTO_DATA") or os.getcwd()
 
 # Per-doc input cap: keep one document's text bounded so a giant file can't blow
@@ -186,8 +186,8 @@ def _label_once(client, model, base, text):
 def main():
     ap = argparse.ArgumentParser(description="Batch-label documents in a folder.")
     ap.add_argument("cmd", choices=["run", "schemas"])
-    ap.add_argument("--in", dest="in_dir", help="folder of documents (relative to data/)")
-    ap.add_argument("--out", default="output/labels.jsonl", help="JSONL output (relative to data/)")
+    ap.add_argument("--in", dest="in_dir", help="folder of documents (relative to the workspace)")
+    ap.add_argument("--out", default="output/labels.jsonl", help="JSONL output (relative to the workspace)")
     ap.add_argument("--schema", default="contract", choices=list(SCHEMAS))
     ap.add_argument("--limit", type=int, default=0, help="cap number of docs (0 = all)")
     args = ap.parse_args()

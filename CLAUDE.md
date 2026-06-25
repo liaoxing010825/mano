@@ -13,7 +13,7 @@ qwen3.6-35b-a3b）+ 本地真实数据（real WindPy）+ 本地量化（real Kro
 所以多用户协同 / 云端同步 / 数据外发等不在产品范围内。
 
 核心设计决策：
-- **文件驱动，不是上下文驱动**：数据落盘到 `data/`，模型用 shell 按需读取片段，不把大数据塞进上下文。
+- **文件驱动，不是上下文驱动**：数据落盘到**工作区**（`~/.mano-alto/workspace`，即 shell 的 cwd），模型用 shell 按需读取片段，不把大数据塞进上下文。
 - **Agent 自主编排**：不预设工作流，模型根据任务和工具自己决定调用顺序。system prompt 刻意不写"先下载再读取"这类死板约束。
 - **延展性优先**：加一个 tool = 写一个 `@register_tool` 文件 + 在 `tools/__init__.py` 加一行 import，agent loop 零改动。tool / skill / mcp 未来都套这个壳。
 
@@ -67,13 +67,17 @@ mano-alto/
 │   └── setup_extra.py    # 生成扩展 mock 数据（分钟/实时/指数/资金流/财务/分红/估值），确定性
 ├── scratch/
 │   └── kronos_pipeline_probe.py  # 一次性验证脚本（Wind→Kronos 链路），非 agent 一部分
-├── data/                 # agent 工作区（运行时生成）
-│   ├── wind/             # 原始数据：market/reports/consensus/intraday/realtime/index/
-│   │                     #   moneyflow/financials/dividends/valuation/ + fundamentals.json
-│   ├── processed/        # kronos normalize 落盘的标准格式 CSV（{stem}_kronos.csv）
-│   ├── output/           # 报告输出
-│   └── memory/           # preferences.md / history.md / watchlist.md（暂未接入 loop）
 └── CLAUDE.md             # 本文件
+
+# 注：agent 工作区**不在仓库内**，而在 ~/.mano-alto/workspace（config.WORKSPACE_DIR，
+# 即 shell 的 cwd；可用 MANO_ALTO_WORKSPACE 覆盖）。运行时生成，结构如下：
+#   workspace/
+#   ├── wind/        # 原始数据：market/reports/consensus/intraday/realtime/index/
+#   │                #   moneyflow/financials/dividends/valuation/ + fundamentals.json
+#   ├── processed/   # kronos normalize 落盘的标准格式 CSV（{stem}_kronos.csv）
+#   ├── output/      # 报告输出
+#   └── uploads/     # 网页端上传的图片
+# 会话历史 / skills 开关 / memory 等持久状态在 ~/.mano-alto/ 下（sessions/ 等）。
 ```
 
 ## Tools 与 Skills
@@ -82,7 +86,7 @@ mano-alto/
 
 | tool | 作用 | 关键点 |
 |------|------|--------|
-| `shell` | 万能命令行 | cwd=`data/`，用相对路径。黑名单 + 输出截断 4000 字符。**裸 `cat` 大文件会被拦截**并返回 grep/head 模板（error-as-guidance，借鉴 Claude Code Read tool）。读取策略写在 tool description 里，不在 system prompt。 |
+| `shell` | 万能命令行 | cwd=**工作区**（`~/.mano-alto/workspace`），用相对路径。黑名单 + 输出截断 4000 字符。**裸 `cat` 大文件会被拦截**并返回 grep/head 模板（error-as-guidance，借鉴 Claude Code Read tool）。读取策略写在 tool description 里，不在 system prompt。 |
 | `skill` | 加载某 skill 的说明（然后照做） | **对齐 Claude Code 的 Skill 工具**：`skill(name[, args])` 把该 skill 的 SKILL.md 正文注入对话（渐进式披露），模型读完**自己用 `shell` 跑 skill 的脚本**（命令写在 SKILL.md 里）。**没有 action/params RPC**——runtime 不派发"action"。零 skill 特判，加新 skill 不用改它。 |
 
 **Skills（按需加载的知识/能力包，`skills/<名>/SKILL.md` + `scripts/`）**：
@@ -146,7 +150,7 @@ shell: cat wind/consensus/002304_SZ.json   # 按需读取
 
 三个 action：
 - `check`（纯 stdlib）：校验某 CSV 是否符合标准格式，不合格列出原因。
-- `normalize`（纯 stdlib）：任意 OHLCV CSV → 标准格式，落盘 `data/processed/{stem}_kronos.csv`，返回路径。
+- `normalize`（纯 stdlib）：任意 OHLCV CSV → 标准格式，落盘到工作区 `processed/{stem}_kronos.csv`，返回路径。
   自动识别常见列别名（date→timestamps、vol→volume…），不认识时传 `mapping` 显式映射。
 - `predict`：对标准 CSV 出信号。双模式（env `QUANT_MODE`）：
   - `mock`（默认）：从 close 列趋势推导固定/合成信号，零依赖（**不读 wind securities.csv**）。测编排用。
@@ -192,8 +196,10 @@ QUANT_MODE=kronos PORT=8800 python3 server.py   # 网页版用真实 Kronos
 # 4. 真实 Kronos 模式（CLI，需 venv + 本地权重）
 QUANT_MODE=kronos python3 agent.py "用量化模型分析茅台五粮液洋河，给交易信号和建议"
 
-# 5. 单独测某个 skill 脚本（不走 LLM，cwd 必须是 data/）
-cd data && QUANT_MODE=mock uv run ../skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv; cd ..
+# 5. 单独测某个 skill 脚本（不走 LLM，cwd 必须是工作区 ~/.mano-alto/workspace）
+cd ~/.mano-alto/workspace && QUANT_MODE=mock MANO_ALTO_DATA=$PWD \
+  uv run "$OLDPWD/skills/kronos/scripts/predict.py" predict \
+  --code 600519.SH --path processed/600519_SH_daily_kronos.csv; cd -
 
 # 6. 直接验证 Kronos 链路（绕过 agent）
 /Users/mlamp/Projects/mano-hybrid-cua/.venv/bin/python scratch/kronos_pipeline_probe.py
@@ -238,7 +244,7 @@ cd data && QUANT_MODE=mock uv run ../skills/kronos/scripts/predict.py predict --
   ② `shell/`——shell 读取准确性 vs 最小上下文（WIP）；③ `quantization/`——后摩 w4a8 vs 原始模型（部分完成，继续跑剩下精度验证中）；
   ④ `compaction/`——压缩/记忆评测**已实现**（5 维度：robustness/amnesia/long_context/memory/over_limit；
   robustness+over_limit 零 LLM 可进 CI；见 `research/2026-06-23-compaction-benchmark.md`）。
-- **memory 未接入 loop**：`data/memory/` 目录和文件已建，但 agent 暂不强制读写（按用户要求先不加）。
+- **memory 未接入 loop**：工作区 `memory/` 目录和文件已建，但 agent 暂不强制读写（按用户要求先不加）。
 - **shell 是否拆分**：暂不拆。按用户原则——**看 benchmark 结果决定，不主观判定**。tool_trace 已为此埋点。
 - **mock 数据**：行情数值为合成（setup_mock.py 里 `_gen_history` 确定性生成 110 根 + 10 根人工尾部）；
   研报/一致预期为人工编写。正式开发需接真实 Wind（WindPy）。

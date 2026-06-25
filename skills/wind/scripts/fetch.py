@@ -5,7 +5,7 @@ financial data into local files, then reads them on demand. Knowledge (SKILL.md)
 and execution (this script) ship together as one self-contained skill.
 
 Modes (env WIND_MODE, or --mode flag):
-  - mock (default) : data is pre-generated under data/wind/ by mock/setup_mock.py;
+  - mock (default) : data is pre-generated under <workspace>/wind/ by mock/setup_mock.py;
                      this verifies the files exist and reports their paths.
   - real           : call the actual WindPy API. Needs a logged-in Wind terminal +
                      WindPy installed in this Python (run the terminal's
@@ -27,8 +27,8 @@ Usage:
   python fetch.py index       --stock 中证白酒:399997.SZ
   python fetch.py resolve     --query 茅台
 
-Output: one "OK/MISS/ERR ..." line per file, paths relative to data/ (the shell
-cwd), so the agent can read them next with grep/head/cat.
+Output: one "OK/MISS/ERR ..." line per file, paths relative to the workspace (the
+shell cwd), so the agent can read them next with grep/head/cat.
 """
 import argparse
 import json
@@ -45,7 +45,7 @@ WIND_DIR = os.path.join(DATA_DIR, "wind")
 
 # Action table. Each entry describes where its files live and how they are named.
 #   layout    : "per_code" | "prefix" | "single" | "lookup"
-#   subdir    : directory under data/wind/
+#   subdir    : directory under <workspace>/wind/
 #   suffix    : filename suffix for per_code / single
 #   label     : human label in the OK line
 #   real_impl : True if the real-mode branch is implemented for this action

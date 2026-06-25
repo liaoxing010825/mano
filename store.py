@@ -1,4 +1,4 @@
-"""Session persistence — one JSON file per session under data/sessions/.
+"""Session persistence — one JSON file per session under ~/.mano-alto/sessions/.
 
 Each session file holds everything needed to (a) resume the conversation and
 (b) re-render it in the web UI:
@@ -136,7 +136,7 @@ def start_turn(session: dict, user: str, images: list | None = None) -> None:
 
     Appends a placeholder turn (final/events empty); update_turn() then overwrites
     this same last turn as work progresses — so one turn stays one record.
-    `images` are paths (relative to data/) the user attached, kept for re-render."""
+    `images` are paths (workspace-relative) the user attached, kept for re-render."""
     if not session.get("title"):
         title_src = user or "(图片)"
         session["title"] = (title_src[:40] + "…") if len(title_src) > 40 else title_src

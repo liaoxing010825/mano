@@ -7,11 +7,11 @@ in the model's context.
 
 Subcommands:
   open  --target "report.pdf"          open a file / URL / app, then return
-  shot  [--out uploads/shot.png]       full-screen capture to a file under data/
+  shot  [--out uploads/shot.png]       full-screen capture to a file under the workspace
   grab  --target X [--out ...] [--wait 2]   open + wait + shot in one call (common)
 
 Run via the shell tool:  uv run --script ${SKILL_DIR}/scripts/capture.py grab --target "report.pdf"
-Prints the screenshot's data/-relative path on success (feed it to view_image).
+Prints the screenshot's workspace-relative path on success (feed it to view_image).
 """
 # /// script
 # requires-python = ">=3.10"
@@ -29,7 +29,7 @@ if hasattr(sys.stdout, "reconfigure"):
 IS_WIN = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 
-# The shell tool's cwd is data/, so a relative --out lands under data/uploads/.
+# The shell tool's cwd is the workspace, so a relative --out lands under <workspace>/uploads/.
 DEFAULT_OUT = "uploads/shot.png"
 
 

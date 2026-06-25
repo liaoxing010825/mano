@@ -112,7 +112,7 @@ subprocess. ~2-5 s cold start per invocation; acceptable for low-frequency use.
 
 ## Securities table refresh
 
-`data/wind/securities.csv` is built by `bootstrap_securities.py` (~5,500
+`wind/securities.csv` under the workspace is built by `bootstrap_securities.py` (~5,500
 A-shares + mainstream indices). Re-run weekly to pick up new listings / renames
 / delistings:
 

@@ -15,9 +15,10 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 import prompts  # noqa: E402
 from tools.shell_tool import tool_shell, _rewrite_windows_redirects  # noqa: E402
+from config import SHELL_CWD  # noqa: E402
 
 BASH = r"C:\Program Files\Git\bin\bash.exe"
-DATA = os.path.join(ROOT, "data")
+DATA = SHELL_CWD  # the agent workspace (~/.mano-alto/workspace), the shell cwd
 
 
 def count_sleeps(tag):

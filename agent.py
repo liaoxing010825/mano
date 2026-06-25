@@ -620,8 +620,8 @@ class Conversation:
                         notice = (
                             f"当前对话已超出端侧上下文上限（约 {current_tokens} > "
                             f"{MAX_CONTEXT_TOKENS} tokens）。若你继续提问，我会"
-                            f"**保留最近约 20% 的对话**（更早的内容将被丢弃，但数据已落盘 "
-                            f"data/，需要时我可用 shell 重新读取）。如不想丢失，建议开新会话"
+                            f"**保留最近约 20% 的对话**（更早的内容将被丢弃，但数据已落盘到"
+                            f"工作区，需要时我可用 shell 重新读取）。如不想丢失，建议开新会话"
                             f"从文件继续，或把大段内容存成文件后让我按需读取。"
                         )
                         # Append an assistant turn so the new user message isn't left

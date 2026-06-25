@@ -2,7 +2,7 @@
 
 Pure stdlib. Renames columns to the standard names, keeps only the standard
 columns, sorts ascending by timestamps, and writes the result to
-data/processed/{stem}_kronos.csv. Returns the new path for `predict` to consume.
+<workspace>/processed/{stem}_kronos.csv. Returns the new path for `predict` to consume.
 
 Column mapping: an explicit `mapping` ({source_col: standard_col}) wins; otherwise
 common aliases are auto-detected (e.g. date->timestamps, vol->volume, amt->amount).

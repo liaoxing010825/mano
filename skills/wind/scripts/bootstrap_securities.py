@@ -1,7 +1,7 @@
 """Bootstrap securities.csv from the Wind terminal.
 
 The wind skill's `resolve` action and the name+code validation in `validate_pairs`
-both consult `data/wind/securities.csv`. That table must be comprehensive for
+both consult `wind/securities.csv` under the workspace. That table must be comprehensive for
 real-mode use — a 5-stock hand-bootstrap can't validate (or even discover) the
 thousands of tickers an analyst might mention.
 
@@ -24,8 +24,9 @@ import os
 import sys
 from datetime import datetime
 
-# Default path mirrors fetch.py's _SECURITIES_CSV. Prefer MANO_ALTO_DATA when set;
-# else walk up to the repo root (scripts/ -> wind/ -> skills/ -> repo).
+# Default path mirrors fetch.py's _SECURITIES_CSV. Prefer MANO_ALTO_DATA (the
+# workspace, injected by the skill runner) when set; else fall back to the legacy
+# repo-relative path (scripts/ -> wind/ -> skills/ -> repo) for a bare standalone run.
 _DATA_DIR = os.environ.get("MANO_ALTO_DATA") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
     "data",

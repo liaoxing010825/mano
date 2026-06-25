@@ -1,8 +1,8 @@
 """Web server for the multi-turn agent — zero external deps (stdlib only).
 
 Serves a chat UI and streams the agent's work over Server-Sent Events (SSE).
-Sessions are PERSISTED to disk (data/sessions/{id}.json) so they survive restarts
-and can be reloaded by id in the UI.
+Sessions are PERSISTED to disk (~/.mano-alto/sessions/{id}.json) so they survive
+restarts and can be reloaded by id in the UI.
 
 Run:
     python3 server.py                 # http://127.0.0.1:8800
@@ -41,8 +41,8 @@ PORT = int(os.environ.get("PORT", "8800"))
 # exposed server hands those capabilities to anyone who can reach the port.
 HOST = os.environ.get("HOST", "127.0.0.1")
 
-# Web-attached images land here (under data/, so /api/file can serve them back to
-# the UI and view_image can read them). Returned as paths relative to data/.
+# Web-attached images land here (under the workspace, so /api/file can serve them
+# back to the UI and view_image can read them). Returned as workspace-relative paths.
 _UPLOAD_DIR = os.path.join(config.DATA_DIR, "uploads")
 _IMG_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
             "image/gif": ".gif", "image/bmp": ".bmp"}
@@ -50,8 +50,8 @@ _seq = [0]
 
 
 def _save_uploaded_images(items: list) -> list:
-    """Decode web-composer images (data URLs or raw base64) to data/uploads/ and
-    return their paths relative to data/. Base64 stays out of the chat history —
+    """Decode web-composer images (data URLs or raw base64) to the workspace's
+    uploads/ dir and return their workspace-relative paths. Base64 stays out of the chat history —
     only these paths are passed on and persisted."""
     import base64
     if not items:
@@ -142,6 +142,12 @@ def _ensure_asr_daemon(wait_ready: bool) -> bool:
                 env = dict(os.environ)
                 env["ASR_PORT"] = str(config.ASR_PORT)
                 env["ASR_IDLE_TIMEOUT"] = str(config.ASR_IDLE_TIMEOUT)
+                # The daemon's hotword list sources stock names from
+                # securities.csv in the agent WORKSPACE. Pass the workspace path
+                # explicitly (same MANO_ALTO_DATA contract the wind/kronos skill
+                # scripts read) so hotwords.py resolves it instead of falling back
+                # to the stale repo-relative data/ path.
+                env["MANO_ALTO_DATA"] = config.DATA_DIR
                 # Prepend ffmpeg to the daemon's PATH so the browser's webm/opus
                 # audio can be decoded (funasr/torchaudio for mano, librosa for
                 # hmm both shell out to ffmpeg); a freshly installed ffmpeg may
@@ -1017,7 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
         session_id, session = _get_session(payload.get("session_id"))
 
         # Optional attached images (base64 data URLs or raw base64 from the web
-        # composer). Decode to data/uploads/ and pass the PATHS to send() — base64
+        # composer). Decode to the workspace's uploads/ and pass the PATHS to send() — base64
         # never enters the persisted history.
         image_paths = _save_uploaded_images(payload.get("images") or [])
 

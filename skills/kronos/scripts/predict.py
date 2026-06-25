@@ -69,7 +69,7 @@ def _kill_proc_tree(proc: subprocess.Popen) -> None:
 
 
 def _resolve(path: str) -> str:
-    """A relative path is resolved against the data/ workspace (where files land)."""
+    """A relative path is resolved against the workspace (where files land)."""
     return path if os.path.isabs(path) else os.path.join(_data_dir(), path)
 
 
@@ -237,7 +237,7 @@ def main() -> None:
     )
     ap.add_argument("action", choices=["check", "normalize", "predict"])
     ap.add_argument("--path", action="append", default=[],
-                    help="CSV path (relative to data/). For predict, repeat once per "
+                    help="CSV path (relative to the workspace). For predict, repeat once per "
                          "--code, in the same order. check/normalize take one --path.")
     ap.add_argument("--code", action="append", default=[],
                     help="stock code for predict, e.g. 600519.SH. Pair each with a "
