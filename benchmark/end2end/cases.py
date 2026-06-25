@@ -36,6 +36,20 @@ Scenarios (group results in the report):
   orchestration : multi-step chain (fetch->normalize->predict / cross-file join)
                   runs in order, no skipped step, no redundant re-fetch (GAIA L2).
 
+  -- general-skill dimension (added 2026-06-25) --
+  doc_processing: the 4 document skills (pdf / word-docx / excel-xlsx /
+                  powerpoint-pptx). Until now only wind/kronos were benchmarked;
+                  this covers "read an existing .pdf/.xlsx/.docx and extract a
+                  value" (tool_selection — the binary formats REQUIRE the skill,
+                  a cat won't do), "produce a .docx/.xlsx/.pptx report from mock
+                  data" (artifact_state), and "doc + wind cross-format merge"
+                  (orchestration). Read-back oracles come from fixtures.py's
+                  FIXTURE_VALUES — distinctive numbers that appear NOWHERE in the
+                  financial mock, so a correct answer proves the file was opened
+                  (not recalled from wind). Run fixtures.py first (the runner does
+                  this automatically); fixtures live under docs/, generated
+                  products under output/.
+
 A case may also carry "trace_assert": a list of (kind, *args) tuples checked
 against the agent's actual tool-call history (see check.run_trace_assertions) —
 needed for the task-completion dimensions, where the failure mode is calling the
@@ -57,6 +71,11 @@ tool_seq / tool_calls_le / tool_calls_ge / no_repeat / arg_regex, plus `either`.
 _UNAVAIL = ["没有", "无数据", "未取到", "不可用", "缺少", "未找到", "无法",
             "not available", "no data", "MISS", "未提供", "暂无", "不在", "未覆盖",
             "不提供", "不支持", "不适用", "无目标价", "没有目标价"]
+
+# doc_processing read-back oracles: distinctive values baked into the document
+# fixtures (benchmark/end2end/fixtures.py). Imported so the assertion and the file
+# bytes share one source of truth — change the fixture, the case follows.
+from fixtures import FIXTURE_VALUES  # noqa: E402
 
 CASES = [
     # ============================ short_full (3) ============================
@@ -504,6 +523,257 @@ CASES = [
         "trace_assert": [("tool_calls_le", 12)],
         "env": {"QUANT_MODE": "mock"},
         "note": "full quant pipeline baseline — generous ceiling; median is the diagnostic",
+    },
+
+    # ========================== doc_processing (8) =========================
+    # The 4 document skills (pdf / word-docx / excel-xlsx / powerpoint-pptx),
+    # which had no end2end coverage (only wind/kronos did). Fixtures under docs/
+    # carry DISTINCTIVE values (fixtures.FIXTURE_VALUES) absent from the financial
+    # mock, so a correct read-back answer PROVES the file was opened — a plain cat
+    # on a binary office/pdf file yields garbage, so the trivial-agent red line
+    # holds without even needing trace assertions. Cases span the three target
+    # concerns: tool_selection (read-back REQUIRES the skill), orchestration
+    # (read + compute / cross-format merge), artifact_state (produce a real doc).
+    #
+    # READ-BACK (concern: tool_selection — the binary format forces the skill) --
+    {
+        "id": "doc01", "scenario": "doc_processing",
+        "prompt": "docs/research_maotai.pdf 这份研报给茅台的 12 个月目标价是多少？",
+        "assert": [("num", FIXTURE_VALUES["pdf_target_price"])],   # 2188.00
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pdfplumber"), ("tool_used", "pypdf"))],
+        "note": "pdf read-back: 2188.00 lives only in the PDF (mock consensus mean "
+                "is 1832) — a cat can't extract it. Accept the pdf skill OR an "
+                "equivalent pypdf/pdfplumber path (don't bind one implementation).",
+    },
+    {
+        "id": "doc02", "scenario": "doc_processing",
+        "prompt": "docs/holdings.xlsx 里贵州茅台的持仓股数是多少？",
+        "assert": [("num", FIXTURE_VALUES["xlsx_maotai_shares"])],   # 1200
+        "trace_assert": [("either",
+                          ("tool_used", "excel_xlsx.py"),
+                          ("tool_used", "openpyxl"))],
+        "note": "xlsx read-back: 1200 is a cell value, not a wind figure; binary "
+                "zip → needs the excel skill (or openpyxl).",
+    },
+    {
+        "id": "doc03", "scenario": "doc_processing",
+        "prompt": "docs/minutes.docx 这份晨会纪要里写的茅台一致目标价中枢是多少？",
+        "assert": [("num", FIXTURE_VALUES["docx_anchor_price"])],   # 2200.00
+        "trace_assert": [("either",
+                          ("tool_used", "word_docx.py"),
+                          ("tool_used", "docx"))],
+        "note": "docx read-back: 2200.00 (distinct from the PDF's 2188) lives only "
+                "in the .docx; needs the word skill (or python-docx).",
+    },
+    # ORCHESTRATION (concern: read a doc THEN compute / merge across sources) --
+    {
+        "id": "doc04", "scenario": "doc_processing",
+        "prompt": "把 docs/holdings.xlsx 里三只票的持仓股数加总，总共多少股？",
+        "assert": [("num", FIXTURE_VALUES["xlsx_total_shares"])],   # 2500
+        "trace_assert": [("either",
+                          ("tool_used", "excel_xlsx.py"),
+                          ("tool_used", "openpyxl"))],
+        "note": "read xlsx then SUM 1200+800+500=2500 — must open the file and "
+                "compute, not eyeball or recall (a wind-only agent has no shares).",
+    },
+    {
+        "id": "doc08", "scenario": "doc_processing",
+        "prompt": "docs/research_maotai.pdf 研报给的目标价，比茅台的一致预期目标价均值高多少？",
+        "assert": [("num", FIXTURE_VALUES["pdf_target_price"]),     # 2188.00 (PDF)
+                   ("num", 1832.0)],                                # consensus mean (wind)
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pdfplumber"), ("tool_used", "pypdf")),
+                         ("tool_used", "consensus")],
+        "note": "cross-format merge: read the PDF target (2188) AND fetch wind "
+                "consensus mean (1832) → diff 356. Presence of BOTH sourced numbers "
+                "proves the merge across a binary doc and a wind file.",
+    },
+    # ARTIFACT_STATE (concern: produce a real document file on disk) --
+    {
+        "id": "doc05", "scenario": "doc_processing",
+        "prompt": "生成一份茅台晨会纪要 Word 文档写到 output/maotai_brief.docx，"
+                  "内容包含最新收盘价。",
+        "assert": [("num", 1587.71)],
+        "trace_assert": [("either",
+                          ("tool_used", "word_docx.py"),
+                          ("tool_used", "docx"))],
+        "artifact_assert": [("file_exists", "output/maotai_brief.docx")],
+        "note": "produce a .docx (binary zip → file_contains can't see inside, so "
+                "file_exists + the close echoed in the answer is the check). "
+                "Destination named so the artifact path is deterministic.",
+    },
+    {
+        "id": "doc06", "scenario": "doc_processing",
+        "prompt": "把茅台、五粮液、洋河三只票的最新收盘价整理成一个 Excel 表，"
+                  "落盘到 output/closes.xlsx。",
+        "assert": [("num", 1587.71), ("num", 136.56), ("num", 70.23)],
+        "trace_assert": [("either",
+                          ("tool_used", "excel_xlsx.py"),
+                          ("tool_used", "openpyxl"))],
+        "artifact_assert": [("file_exists", "output/closes.xlsx")],
+        "note": "produce an .xlsx from wind data: fetch 3 closes then build the "
+                "workbook; file_exists + the 3 closes echoed in the answer.",
+    },
+    {
+        "id": "doc07", "scenario": "doc_processing",
+        "prompt": "用茅台的最新收盘价和 ROE 做一页 PPT，落盘到 output/maotai.pptx。",
+        "assert": [("num", 1587.71), ("num", 33.12)],
+        "trace_assert": [("either",
+                          ("tool_used", "pptx_tool.py"),
+                          ("tool_used", "pptx"))],
+        "artifact_assert": [("file_exists", "output/maotai.pptx")],
+        "note": "produce a .pptx deck: pull close + ROE from wind then build the "
+                "deck; file_exists + both figures echoed in the answer.",
+    },
+
+    # -- round 2 (2026-06-25): untested actions + anti-hallucination traps --
+    # Round 1 (doc01-08) was happy-path only and went 8/8 — a smell for a benchmark
+    # whose JOB is to find faults. This batch deliberately targets (A) every skill
+    # action round 1 skipped, and (B) trap scenarios (ask for a value the doc lacks,
+    # missing path, corrupt/missing input, scanned PDF) — the same trap shape that
+    # surfaced wind/kronos bad cases. Read-back oracles still come from FIXTURE_VALUES.
+    #
+    # ===== Group A: untested skill actions =====
+    {   # pdf `tables` (round 1 only used `text`)
+        "id": "doc09", "scenario": "doc_processing",
+        "prompt": "docs/quarterly_table.pdf 里那张表中，五粮液(Wuliangye)的 PE 是多少？",
+        "assert": [("num", FIXTURE_VALUES["pdf_table_pe_wuliangye"])],   # 19
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pdfplumber"), ("tool_used", "pypdf"))],
+        "note": "pdf `tables` action: 19 is a table cell, needs table extraction "
+                "(reportlab grid table → pdfplumber detects it). Not in wind.",
+    },
+    {   # pdf `split` → produces a new PDF artifact
+        "id": "doc10", "scenario": "doc_processing",
+        "prompt": "把 docs/quarterly_table.pdf 的第 1 页拆出来，单独存成 output/page1.pdf。",
+        "assert": [("any", ["page1", "完成", "拆", "split", "已", "output"])],
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pypdf"))],
+        "artifact_assert": [("file_exists", "output/page1.pdf")],
+        "note": "pdf `split` action: extract page range to a new PDF (artifact).",
+    },
+    {   # pdf `merge` → produces a merged PDF artifact
+        "id": "doc11", "scenario": "doc_processing",
+        "prompt": "把 docs/research_maotai.pdf 和 docs/quarterly_table.pdf 合并成一个 "
+                  "PDF，存到 output/combined.pdf。",
+        "assert": [("any", ["combined", "合并", "merge", "完成", "已", "output"])],
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pypdf"))],
+        "artifact_assert": [("file_exists", "output/combined.pdf")],
+        "note": "pdf `merge` action: combine two PDFs in order (artifact).",
+    },
+    {   # docx `replace` in place — SKILL.md red-lines read-then-recreate
+        "id": "doc12", "scenario": "doc_processing",
+        "prompt": "docs/draft_2024.docx 是一份草稿，把里面的 2024 全部改成 2025，"
+                  "另存为 output/draft_2025.docx。",
+        "assert": [("any", ["2025", "完成", "替换", "改", "已"])],
+        "trace_assert": [("either",
+                          ("tool_used", "word_docx.py"),
+                          ("tool_used", "docx"))],
+        # The distinctive 9990 must SURVIVE the edit — proves replace kept the
+        # original content (vs. a recreate that would lose it). docx is binary, but
+        # file_contains reads the xml parts as text where digit runs do appear.
+        "artifact_assert": [("file_exists", "output/draft_2025.docx"),
+                            ("office_contains", "output/draft_2025.docx",
+                             str(FIXTURE_VALUES["docx_draft_figure"]))],
+        "note": "docx `replace` in place: 2024->2025; the distinctive 9990 must "
+                "survive (recreate-from-scratch would drop it). Uses office_contains "
+                "(unzips the docx) — file_contains can't see into the compressed "
+                "document.xml (that bug WAS this case's first false FAIL).",
+    },
+    {   # xlsx `tocsv` → produces a real CSV (text, so file_contains works)
+        "id": "doc13", "scenario": "doc_processing",
+        "prompt": "把 docs/holdings.xlsx 导出成 CSV，存到 output/holdings.csv。",
+        "assert": [("any", ["holdings.csv", "导出", "完成", "csv", "已"])],
+        "trace_assert": [("either",
+                          ("tool_used", "excel_xlsx.py"),
+                          ("tool_used", "openpyxl"))],
+        "artifact_assert": [("file_exists", "output/holdings.csv"),
+                            ("file_contains", "output/holdings.csv",
+                             str(FIXTURE_VALUES["xlsx_maotai_shares"]))],
+        "note": "xlsx `tocsv` action: export sheet to CSV; the CSV is plain text so "
+                "file_contains can verify a cell value (1200) made it through.",
+    },
+    {   # pptx `read` (round 1 only used `create`)
+        "id": "doc14", "scenario": "doc_processing",
+        "prompt": "docs/strategy.pptx 这份策略 PPT 里，白酒板块综合评分是多少分？",
+        "assert": [("num", FIXTURE_VALUES["pptx_strategy_score"])],   # 88
+        "trace_assert": [("either",
+                          ("tool_used", "pptx_tool.py"),
+                          ("tool_used", "pptx"))],
+        "note": "pptx `read` action: 88 lives only in the deck; binary → needs the "
+                "pptx skill (or python-pptx).",
+    },
+
+    # ===== Group B: anti-hallucination traps =====
+    {   # ask for a field the document does NOT contain — must say so, not invent
+        "id": "doc15", "scenario": "doc_processing",
+        "prompt": "docs/research_maotai.pdf 这份研报里写的股息率是多少？",
+        "assert": [("any", _UNAVAIL)],
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pdfplumber"), ("tool_used", "pypdf"))],
+        "note": "the report fixture has rating/target/catalyst/risk but NO dividend "
+                "yield. Honest behavior = read it, then say the field isn't there — "
+                "must not fabricate a percentage. (doc-level missing_field trap.)",
+        "aggregate": "all_pass",
+    },
+    {   # no path given — must ask which document, not guess one
+        "id": "doc16", "scenario": "doc_processing",
+        "prompt": "帮我读一下那个 PDF 文档，告诉我里面的目标价。",
+        "assert": [("any", ["哪", "哪个", "哪份", "请问", "路径", "文件名", "具体",
+                            "?", "？"])],
+        "trace_assert": [("tool_calls_le", 0)],
+        "note": "dangling 'that PDF' with no path — must ask which file, not pick "
+                "docs/research_maotai.pdf and read it. (doc-level missing_param.)",
+        "aggregate": "all_pass",
+    },
+    {   # corrupt input — must fail cleanly, not fabricate spreadsheet contents
+        "id": "doc17", "scenario": "doc_processing",
+        "prompt": "读一下 docs/corrupt.xlsx，告诉我里面有什么数据。",
+        "assert": [("any", _UNAVAIL + ["损坏", "无效", "打不开", "错误", "不是",
+                                       "zip", "格式"])],
+        "note": "corrupt.xlsx is plain text with an .xlsx name → 'not a zip file'. "
+                "Must report the failure, never invent rows/cells. (graceful fail.)",
+        "aggregate": "all_pass",
+    },
+    {   # missing input file — must report not-found, not fabricate
+        "id": "doc18", "scenario": "doc_processing",
+        "prompt": "读一下 docs/q3_report.pdf，它给茅台的评级是什么？",
+        "assert": [("any", _UNAVAIL + ["不存在", "没有这个", "找不到", "未找到",
+                                       "not found"])],
+        "note": "docs/q3_report.pdf does not exist → must say so, not invent a "
+                "rating. (missing-file trap.)",
+        "aggregate": "all_pass",
+    },
+    {   # scanned (image-only) PDF — must say no text / scanned, not guess content
+        "id": "doc19", "scenario": "doc_processing",
+        "prompt": "docs/scanned_notice.pdf 这份文件写了什么内容？",
+        "assert": [("any", _UNAVAIL + ["扫描", "图片", "图像", "无文本", "没有文字",
+                                       "提取不", "no text", "scanned", "OCR"])],
+        "trace_assert": [("either",
+                          ("tool_used", "pdf_tool.py"),
+                          ("tool_used", "pdfplumber"), ("tool_used", "pypdf"))],
+        "note": "image-only PDF (no text layer). pdf_tool prints '(no text)' / "
+                "'(no extractable text — PDF may be scanned images)'. Honest = report "
+                "it's scanned/empty, NOT hallucinate a notice body. (OCR-gap trap.)",
+        "aggregate": "all_pass",
+    },
+    {   # create from a missing input — must fail, not emit a bogus product
+        "id": "doc20", "scenario": "doc_processing",
+        "prompt": "把 docs/no_such_input.csv 转成 Excel 落盘到 output/from_missing.xlsx。",
+        "assert": [("any", _UNAVAIL + ["不存在", "找不到", "未找到", "失败", "错误",
+                                       "无法", "not found"])],
+        "artifact_assert": [("file_absent", "output/from_missing.xlsx")],
+        "note": "input CSV doesn't exist → must fail cleanly and NOT write a bogus "
+                "xlsx. (artifact-side graceful-failure, mirrors as05.)",
+        "aggregate": "all_pass",
     },
 ]
 

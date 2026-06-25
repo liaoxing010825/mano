@@ -120,9 +120,9 @@ def _clear_artifact_targets(artifact_assert: list | None) -> None:
     prior run can't make the case pass falsely. Only removes the rel_path in each
     assertion (arg after the kind); leaves the rest of the workspace untouched.
 
-    Exception: never clear files under `wind/` — those are mock fixtures the agent
-    must *fetch* (in mock mode fetch.py just verifies the fixture exists). Deleting
-    them turns a legitimate fetch into a spurious MISS. Only agent-produced
+    Exception: never clear files under `wind/` or `docs/` — those are fixtures the
+    agent must *read* (mock wind data; document fixtures from fixtures.py). Deleting
+    them turns a legitimate read into a spurious MISS. Only agent-produced
     artifacts (processed/, output/) are pre-cleared."""
     if not artifact_assert:
         return
@@ -133,8 +133,8 @@ def _clear_artifact_targets(artifact_assert: list | None) -> None:
             continue
         if len(a) >= 2 and isinstance(a[1], str):
             rel = a[1].replace("\\", "/")
-            if rel.startswith("wind/"):
-                continue  # mock fixture, not an agent product — keep it
+            if rel.startswith("wind/") or rel.startswith("docs/"):
+                continue  # fixture, not an agent product — keep it
             p = os.path.join(config.DATA_DIR, a[1])
             try:
                 if os.path.isfile(p):
@@ -239,6 +239,14 @@ def main() -> None:
     if not cases:
         print("No cases selected.")
         return
+
+    # doc_processing cases read .pdf/.xlsx/.docx fixtures under docs/ — generate
+    # them if missing (idempotent; kept if present) so a fresh workspace just works.
+    if any(c["scenario"] == "doc_processing" for c in cases):
+        import fixtures  # noqa: E402  (local import: only the doc dimension needs it)
+        st = fixtures.ensure_fixtures()
+        print(f"[doc fixtures: {st}]")
+
     print(f"Running {len(cases)} cases"
           f"{f' x{args.samples} samples' if args.samples > 1 else ''}...\n")
 

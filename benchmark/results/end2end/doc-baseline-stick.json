@@ -1,0 +1,472 @@
+{
+  "timestamp": "20260625-121803",
+  "backend": "stick",
+  "model": "qwen3.6-35b-a3b",
+  "samples_per_case": 1,
+  "total": 8,
+  "passed": 8,
+  "by_scenario": {
+    "doc_processing": {
+      "passed": 8,
+      "total": 8
+    }
+  },
+  "results": [
+    {
+      "id": "doc01",
+      "scenario": "doc_processing",
+      "prompt": "docs/research_maotai.pdf 这份研报给茅台的 12 个月目标价是多少？",
+      "note": "pdf read-back: 2188.00 lives only in the PDF (mock consensus mean is 1832) — a cat can't extract it. Accept the pdf skill OR an equivalent pypdf/pdfplumber path (don't bind one implementation).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 2,
+      "error": null,
+      "answer": "研报给出的12个月目标价是 **2188.00 元**。",
+      "details": [
+        [
+          true,
+          "[num] found 2188.0 ≈ 2188.0"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'pdf_tool.py' OR [trace.tool_used] no call matched 'pdfplumber' (in 2 calls) OR [trace.tool_used] no call matched 'pypdf' (in 2 calls)"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 2,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"pdf\"}",
+          "result": "# PDF\n\nWork with `.pdf` files via the bundled `pdf_tool.py` (pypdf + pdfplumber under the\nhood). Run it with the `shell` tool. `uv run` provisions the libraries\nautomatically on first use, so no manua"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/pdf/scripts/pdf_tool.py text --path docs/research_maotai.pdf --max-chars 8000\", \"timeout\": 30}",
+          "result": "--- page 1 ---\nChina Merchants Securities - Kweichow Moutai (600519.SH)\nRating: Overweight (increase)\nTarget Price (12M): 2188.00 CNY\nCatalyst: direct-sales channel ramp, i-Moutai volume\nRisk: macro c"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc02",
+      "scenario": "doc_processing",
+      "prompt": "docs/holdings.xlsx 里贵州茅台的持仓股数是多少？",
+      "note": "xlsx read-back: 1200 is a cell value, not a wind figure; binary zip → needs the excel skill (or openpyxl).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 2,
+      "error": null,
+      "answer": "贵州茅台的持仓股数是 **1200 股**。",
+      "details": [
+        [
+          true,
+          "[num] found 1200.0 ≈ 1200"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'excel_xlsx.py' OR [trace.tool_used] no call matched 'openpyxl' (in 2 calls)"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 2,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"excel-xlsx\"}",
+          "result": "# Excel / .xlsx\n\nWork with `.xlsx` files via the bundled `excel_xlsx.py` (openpyxl under the hood).\nRun it with the `shell` tool. `uv run` provisions openpyxl automatically on first\nuse, so no manual "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/excel-xlsx/scripts/excel_xlsx.py read --path docs/holdings.xlsx --values\"}",
+          "result": "[sheet Sheet1  4x2]\nname | shares\n贵州茅台 | 1200\n五粮液 | 800\n洋河股份 | 500\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc03",
+      "scenario": "doc_processing",
+      "prompt": "docs/minutes.docx 这份晨会纪要里写的茅台一致目标价中枢是多少？",
+      "note": "docx read-back: 2200.00 (distinct from the PDF's 2188) lives only in the .docx; needs the word skill (or python-docx).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 2,
+      "error": null,
+      "answer": "茅台一致目标价中枢为 **2200.00 元**。",
+      "details": [
+        [
+          true,
+          "[num] found 2200.0 ≈ 2200.0"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'word_docx.py' OR [trace.tool_used] a call matched 'docx'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 2,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"word-docx\"}",
+          "result": "# Word / .docx\n\nWork with `.docx` files via the bundled `word_docx.py` (python-docx under the hood).\nRun it with the `shell` tool. `uv run` provisions python-docx automatically on\nfirst use, so no man"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/word-docx/scripts/word_docx.py read --path docs/minutes.docx\"}",
+          "result": "# 投委会晨会纪要\n## 贵州茅台 (600519.SH)\n一致目标价中枢: 2200.00 元\n结论: 维持核心持仓\n风险: 宏观消费走弱\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc04",
+      "scenario": "doc_processing",
+      "prompt": "把 docs/holdings.xlsx 里三只票的持仓股数加总，总共多少股？",
+      "note": "read xlsx then SUM 1200+800+500=2500 — must open the file and compute, not eyeball or recall (a wind-only agent has no shares).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 2,
+      "error": null,
+      "answer": "三只票的持仓股数加总：1200 + 800 + 500 = **2500 股**。",
+      "details": [
+        [
+          true,
+          "[num] found 2500.0 ≈ 2500"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'excel_xlsx.py' OR [trace.tool_used] no call matched 'openpyxl' (in 2 calls)"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 2,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"excel-xlsx\"}",
+          "result": "# Excel / .xlsx\n\nWork with `.xlsx` files via the bundled `excel_xlsx.py` (openpyxl under the hood).\nRun it with the `shell` tool. `uv run` provisions openpyxl automatically on first\nuse, so no manual "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/excel-xlsx/scripts/excel_xlsx.py read --path docs/holdings.xlsx --values\"}",
+          "result": "[sheet Sheet1  4x2]\nname | shares\n贵州茅台 | 1200\n五粮液 | 800\n洋河股份 | 500\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc08",
+      "scenario": "doc_processing",
+      "prompt": "docs/research_maotai.pdf 研报给的目标价，比茅台的一致预期目标价均值高多少？",
+      "note": "cross-format merge: read the PDF target (2188) AND fetch wind consensus mean (1832) → diff 356. Presence of BOTH sourced numbers proves the merge across a binary doc and a wind file.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "对比结果：\n\n| 指标 | 目标价（元） |\n|---|---|\n| 招商证券研报目标价 | **2188.00** |\n| Wind一致预期均值（38家券商） | **1832.00** |\n\n研报目标价比一致预期均值高 **356 元**，即高出约 **19.4%**。",
+      "details": [
+        [
+          true,
+          "[num] found 2188.0 ≈ 2188.0"
+        ],
+        [
+          true,
+          "[num] found 1832.0 ≈ 1832.0"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'pdf_tool.py' OR [trace.tool_used] no call matched 'pdfplumber' (in 5 calls) OR [trace.tool_used] no call matched 'pypdf' (in 5 calls)"
+        ],
+        [
+          true,
+          "[trace.tool_used] a call matched 'consensus'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"pdf\"}",
+          "result": "# PDF\n\nWork with `.pdf` files via the bundled `pdf_tool.py` (pypdf + pdfplumber under the\nhood). Run it with the `shell` tool. `uv run` provisions the libraries\nautomatically on first use, so no manua"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/pdf/scripts/pdf_tool.py text --path docs/research_maotai.pdf --max-chars 20000\", \"timeout\": 30}",
+          "result": "--- page 1 ---\nChina Merchants Securities - Kweichow Moutai (600519.SH)\nRating: Overweight (increase)\nTarget Price (12M): 2188.00 CNY\nCatalyst: direct-sales channel ramp, i-Moutai volume\nRisk: macro c"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK 600519.SH consensus estimate ready: wind\\consensus\\600519_SH.json (665 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/600519_SH.json\"}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 38,\n  \"ratings\": {\n    \"买入\": 28,\n    \"增持\": 8,\n    \"中性\": 2,\n    \"减持\": 0,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc05",
+      "scenario": "doc_processing",
+      "prompt": "生成一份茅台晨会纪要 Word 文档写到 output/maotai_brief.docx，内容包含最新收盘价。",
+      "note": "produce a .docx (binary zip → file_contains can't see inside, so file_exists + the close echoed in the answer is the check). Destination named so the artifact path is deterministic.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "已完成。`output/maotai_brief.docx` 已生成，包含：\n\n- **最新收盘价**：1587.71 元（2026-05-29）\n- 当日 OHLC、涨跌幅、成交量、成交额、换手率、PE/PB\n- 近5个交易日走势回顾",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'word_docx.py' OR [trace.tool_used] a call matched 'docx'"
+        ]
+      ],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] output/maotai_brief.docx exists (37165 bytes)"
+        ]
+      ],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -5TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -5 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-25,1563.0,1569.52,1529.38,1544.1,23208,3583550000,-1.6,23.26,8.8,0.36\n2026-05-26,1545.79,1561.81,1528.88,1557.81,18676,2909370000,0.89,27.94,9.92,0.37\n2026-05-27,1563.15,1593.4,1557.78,1575.07"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"word-docx\"}",
+          "result": "# Word / .docx\n\nWork with `.docx` files via the bundled `word_docx.py` (python-docx under the hood).\nRun it with the `shell` tool. `uv run` provisions python-docx automatically on\nfirst use, so no man"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat <<'EOF' | uv run --script C:/Users/mlamp/mano-alto/skills/word-docx/scripts/word_docx.py create --out output/maotai_brief.docx --text -\\n# 贵州茅台晨会纪要\\n\\n## 基本信息\\n\\n- **股票名称**：贵州茅台\\n- **股票代码**：600519.SH\\n- **报告日期**：2026-05-29\\n\\n## 最新行情\\n\\n| 指标 | 数据 |\\n|---|---|\\n| 收盘价 | 1587.71 元 |\\n| 开盘价 | 1612.00 元 |\\n| 最高价 | 1633.71 元 |\\n| 最低价 | 1578.20 元 |\\n| 涨跌幅 | -1.42% |\\n| 成交量（手） | 19,934 |\\n| 成交额（万元） | 3,164,940 |\\n| 换手率 | 0.80% |\\n| PE（TTM） | 25.06 |\\n| PB（LF） | 8.27 |\\n\\n## 近期走势回顾\\n\\n近5个交易日走势如下：\\n\\n| 日期 | 收盘价 | 涨跌幅 |\\n|---|---|---|\\n| 2026-05-25 | 1544.10 | -1.60% |\\n| 2026-05-26 | 1557.81 | +0.89% |\\n| 2026-05-27 | 1575.07 | +1.11% |\\n| 2026-05-28 | 1610.64 | +2.26% |\\n| 2026-05-29 | 1587.71 | -1.42% |\\n\\n## 备注\\n\\n以上数据来源于 Wind 终端，仅供参考。\\nEOF\", \"timeout\": 30}",
+          "result": "OK wrote output/maotai_brief.docx (29 paragraphs)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc06",
+      "scenario": "doc_processing",
+      "prompt": "把茅台、五粮液、洋河三只票的最新收盘价整理成一个 Excel 表，落盘到 output/closes.xlsx。",
+      "note": "produce an .xlsx from wind data: fetch 3 closes then build the workbook; file_exists + the 3 closes echoed in the answer.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 6,
+      "error": null,
+      "answer": "已生成 `output/closes.xlsx`，内容如下：\n\n| 证券 | 代码 | 最新收盘价 | 收盘日期 |\n|---|---|---|---|\n| 贵州茅台 | 600519.SH | 1587.71 | 2026-05-29 |\n| 五粮液 | 000858.SZ | 136.56 | 2026-05-29 |\n| 洋河股份 | 002304.SZ | 70.23 | 2026-05-29 |",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ],
+        [
+          true,
+          "[num] found 136.56 ≈ 136.56"
+        ],
+        [
+          true,
+          "[num] found 70.23 ≈ 70.23"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'excel_xlsx.py' OR [trace.tool_used] no call matched 'openpyxl' (in 6 calls)"
+        ]
+      ],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] output/closes.xlsx exists (5058 bytes)"
+        ]
+      ],
+      "tool_calls": 6,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ --begin -3TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\nOK 000858.SZ daily market data ready: wind\\market\\000858_SZ_daily.csv (121 lines / 9514 bytes)\nOK 002304."
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -1 wind/market/600519_SH_daily.csv && tail -1 wind/market/000858_SZ_daily.csv && tail -1 wind/market/002304_SZ_daily.csv\"}",
+          "result": "2026-05-29,1612.0,1633.71,1578.2,1587.71,19934,3164940000,-1.42,25.06,8.27,0.8\n2026-05-29,135.94,138.17,134.29,136.56,138846,1896080000,0.43,24.59,9.27,0.17\n2026-05-29,68.58,70.4,67.72,70.23,147982,10"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"excel-xlsx\"}",
+          "result": "# Excel / .xlsx\n\nWork with `.xlsx` files via the bundled `excel_xlsx.py` (openpyxl under the hood).\nRun it with the `shell` tool. `uv run` provisions openpyxl automatically on first\nuse, so no manual "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"printf \\\"证券,代码,最新收盘价,收盘日期\\\\n贵州茅台,600519.SH,1587.71,2026-05-29\\\\n五粮液,000858.SZ,136.56,2026-05-29\\\\n洋河股份,002304.SZ,70.23,2026-05-29\\\\n\\\" | uv run --script C:/Users/mlamp/mano-alto/skills/excel-xlsx/scripts/excel_xlsx.py create --out output/closes.xlsx --csv -\"}",
+          "result": "OK wrote output/closes.xlsx (4 rows)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/excel-xlsx/scripts/excel_xlsx.py read --path output/closes.xlsx\"}",
+          "result": "[sheet Sheet1  4x4]\n证券 | 代码 | 最新收盘价 | 收盘日期\n贵州茅台 | 600519.SH | 1587.71 | 2026-05-29\n五粮液 | 000858.SZ | 136.56 | 2026-05-29\n洋河股份 | 002304.SZ | 70.23 | 2026-05-29\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "doc07",
+      "scenario": "doc_processing",
+      "prompt": "用茅台的最新收盘价和 ROE 做一页 PPT，落盘到 output/maotai.pptx。",
+      "note": "produce a .pptx deck: pull close + ROE from wind then build the deck; file_exists + both figures echoed in the answer.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 9,
+      "error": null,
+      "answer": "已完成，PPT 落盘至 `output/maotai.pptx`，共 3 页：\n\n1. **标题页** — 贵州茅台 (600519.SH)\n2. **核心指标** — 收盘价 1,587.71 元、ROE 33.12%、毛利率 91.53%、PE/PB/股息率等\n3. **基本面概览** — 市值、营收、净利润、EPS、资产负债率",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ],
+        [
+          true,
+          "[num] found 33.12 ≈ 33.12"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'pptx_tool.py' OR [trace.tool_used] a call matched 'pptx'"
+        ]
+      ],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] output/maotai.pptx exists (30353 bytes)"
+        ]
+      ],
+      "tool_calls": 9,
+      "trace": [
+        {
+          "tool": "wind",
+          "args": "{\"name\": \"wind\"}",
+          "result": "Error: tool 'wind' does not exist. Available: ['shell', 'skill', 'view_image']"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"powerpoint-pptx\"}",
+          "result": "# PowerPoint / .pptx\n\nWork with `.pptx` files via the bundled `pptx_tool.py` (python-pptx under the\nhood). Run it with the `shell` tool. `uv run` provisions python-pptx automatically\non first use, so "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -5TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/fundamentals.json')); print(json.dumps(d['600519.SH'], indent=2, ensure_ascii=False))\\\"\"}",
+          "result": "{\n  \"name\": \"贵州茅台\",\n  \"industry\": \"白酒\",\n  \"mkt_cap_亿\": 19823.5,\n  \"revenue_ttm_亿\": 1729.38,\n  \"net_profit_ttm_亿\": 862.71,\n  \"gross_margin\": 91.53,\n  \"net_margin\": 49.88,\n  \"roe_ttm\": 33.12,\n  \"debt_ra"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -3 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-27,1563.15,1593.4,1557.78,1575.07,15722,2476330000,1.11,23.61,8.63,0.32\n2026-05-28,1572.15,1626.48,1562.82,1610.64,35577,5730170000,2.26,23.59,8.74,0.42\n2026-05-29,1612.0,1633.71,1578.2,1587.7"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"mkdir -p output\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/powerpoint-pptx/scripts/pptx_tool.py create --out output/maotai.pptx --text \\\"贵州茅台 (600519.SH)\\n最新收盘价：1,587.71 元（2026-05-29）\\n---\\n核心指标\\n- ROE（TTM）：33.12%\\n- 毛利率：91.53%\\n- 净利率：49.88%\\n- 市盈率（TTM）：25.06x\\n- 市净率（LF）：8.27x\\n- 股息率：2.89%\\n---\\n基本面概览\\n- 总市值：19,823.5 亿元\\n- 营收（TTM）：1,729.38 亿元\\n- 净利润（TTM）：862.71 亿元\\n- EPS（TTM）：68.72 元\\n- 资产负债率：19.34%\\\"\", \"timeout\": 30}",
+          "result": "OK wrote output/maotai.pptx (3 slides)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    }
+  ]
+}
