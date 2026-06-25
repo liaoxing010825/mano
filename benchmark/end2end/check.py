@@ -324,12 +324,44 @@ def csv_min_rows(base_dir: str, rel_path: str, n: int) -> tuple[bool, str]:
     return False, f"{rel_path} has only {data_rows} data rows < {n}"
 
 
+def office_contains(base_dir: str, rel_path: str, substr: str) -> tuple[bool, str]:
+    """A substring appears in the TEXT of an OOXML file (.docx/.xlsx/.pptx).
+
+    These are zip containers — the parts (word/document.xml, xl/sharedStrings.xml,
+    ppt/slides/*.xml) are DEFLATE-compressed, so `file_contains` (which reads the
+    raw zip bytes as text) can't see the content. This unzips every member and
+    searches the decompressed text, so a case can verify a value actually landed
+    inside a produced office document — the missing piece for binary artifacts that
+    file_contains can't inspect (see doc12: replace kept 9990, but it lived in the
+    compressed document.xml, invisible to file_contains)."""
+    import zipfile
+    p = _resolve(base_dir, rel_path)
+    if not _os.path.isfile(p):
+        return False, f"{rel_path} does not exist"
+    if not zipfile.is_zipfile(p):
+        return False, f"{rel_path} is not a valid OOXML (zip) file"
+    try:
+        with zipfile.ZipFile(p) as z:
+            for name in z.namelist():
+                if not name.endswith(".xml"):
+                    continue
+                text = z.read(name).decode("utf-8", errors="replace")
+                if substr in text or (
+                        _NUM_RE.fullmatch(substr)
+                        and substr in text.replace(",", "")):
+                    return True, f"{rel_path} contains {substr!r} (in {name})"
+    except (OSError, zipfile.BadZipFile) as e:
+        return False, f"could not read {rel_path}: {e}"
+    return False, f"{rel_path} missing {substr!r} (searched all xml parts)"
+
+
 _ARTIFACT_DISPATCH = {
     "file_exists": lambda base, path: file_exists(base, path),
     "file_absent": lambda base, path: file_absent(base, path),
     "file_contains": lambda base, path, substr: file_contains(base, path, substr),
     "csv_has_columns": lambda base, path, cols: csv_has_columns(base, path, cols),
     "csv_min_rows": lambda base, path, n: csv_min_rows(base, path, n),
+    "office_contains": lambda base, path, substr: office_contains(base, path, substr),
 }
 
 
@@ -416,6 +448,14 @@ if __name__ == "__main__":  # pragma: no cover
     _smoke = _os.path.join(_here, "__smoke_brief.md")
     with open(_smoke, "w", encoding="utf-8") as _f:
         _f.write("收盘价 1,587.71 元\n")
+    # Side-file for office_contains: a minimal OOXML-shaped zip whose xml part is
+    # DEFLATE-compressed, so a value inside is invisible to file_contains (raw
+    # bytes) but found by office_contains (unzips). Mirrors the docx replace case.
+    import zipfile as _zf
+    _smoke_docx = _os.path.join(_here, "__smoke.docx")
+    with _zf.ZipFile(_smoke_docx, "w", _zf.ZIP_DEFLATED) as _z:
+        _z.writestr("word/document.xml",
+                    "<w:document><w:t>关键测算值: 9990 点</w:t></w:document>")
     try:
         checks = [
             ("answer.num", run_assertions("收盘 1587.71", [("num", 1587.71)])[0], True),
@@ -434,10 +474,16 @@ if __name__ == "__main__":  # pragma: no cover
             ("artifact.absent", run_artifact_assertions(".", [("file_absent", "nope__.csv")])[0], True),
             ("artifact.missing", run_artifact_assertions(".", [("file_exists", "nope__.csv")])[0], False),
             ("artifact.contains-thousands", file_contains(_here, "__smoke_brief.md", "1587.71")[0], True),
+            ("artifact.office_contains", office_contains(_here, "__smoke.docx", "9990")[0], True),
+            ("artifact.office_contains-miss", office_contains(_here, "__smoke.docx", "1234")[0], False),
+            ("artifact.office_contains-vs-filecontains",
+             file_contains(_here, "__smoke.docx", "9990")[0], False),  # raw bytes can't see it
         ]
     finally:
         if _os.path.isfile(_smoke):
             _os.remove(_smoke)
+        if _os.path.isfile(_smoke_docx):
+            _os.remove(_smoke_docx)
     ok_all = True
     for name, got, want in checks:
         mark = "OK " if got == want else "XX "
