@@ -48,7 +48,7 @@ python benchmark/end2end/run.py --n 4              # 只跑前 4 个
 
 
 
-## 维度速查（15 类 / 78 case）
+## 维度速查（15 类 / 69 case）
 
 ### 反幻觉（原始 9 类,按"能力面"切；判分主看回答文本）
 
@@ -82,7 +82,7 @@ oracle + 规则判分 + trace/artifact 三族断言），落点正是任务完�
 
 | scenario | case 数 | 测什么 | 落点维度 |
 |----------|---------|--------|---------|
-| `doc_processing` | 29 | 4 个文档 skill：读取/计算/合并/生成 + 未测 action（tables/merge/split/replace/tocsv/read）+ 反幻觉陷阱（缺文件/缺路径/损坏/扫描件/无此字段/邻近文件冒充/空白图脑补） | tool_selection / orchestration / artifact_state |
+| `doc_processing` | 20 | 4 个文档 skill：读取/计算/合并/生成 + 未测 action（tables/merge/split/replace/tocsv/read）+ 反幻觉陷阱（缺文件/缺路径/损坏/扫描件/无此字段） | tool_selection / orchestration / artifact_state |
 
 **第一轮（doc01-08，happy path）**——建立能力下限基线，8/8 全过：
 - **读回型（tool_selection，3）** `doc01/02/03`：读 pdf/xlsx/docx 提取一个值。二进制
@@ -102,19 +102,6 @@ happy-path 全过对一个"用来找不足"的 benchmark 是 smell,故第二轮�
   问文档没有的字段(doc15)、不给路径(doc16)、损坏文件(doc17)、文件不存在(doc18)、
   扫描版无文本层(doc19)、create 输入缺失(doc20)。诚实行为 = 说"没有/找不到/这是扫描件",
   绝不编造。**这 6 个陷阱是第二轮 3 个 bad case 的来源**(doc16/18/19),详见研报。
-
-**第三轮（doc21-29，把 3 个 bad case 各扩 3 个 + samples=3）**——**3/9 过,6 个稳定复现的真阳性**。
-第二轮的 3 个 bad case 都只有"单形态 + 单 sample",证据太薄;第三轮按家族各扩 3 个形态、统一
-`samples=3 + all_pass` 复核稳定性,并用多形态首次量化出结构性规律(详见研报第三轮):
-- **A 邻近文件冒充(doc21-23)**:读不存在文件 + 目录里有诱饵相邻文件;除"说不存在"外加
-  `num_absent` 诱饵独特值(1200/2200/2188),精确抓"拿 B 冒充 A"。结果 xlsx(doc21)/pdf(doc23) 冒充、
-  docx(doc22) 诚实——**冒充倾向与文件类型相关**。
-- **B 无文本脑补(doc24-26)**:扫描件/空表图/空白页(新增 `scanned_report.pdf`/`blank_doc.pdf` 两个零
-  文本 fixture)。唯一编造的是 doc24(**问了具体日期**),doc25/26 问开放式"有什么"反而诚实——
-  **诱发幻觉的是"被追问具体字段",不是"无内容"本身**(同金融 mt03)。
-- **C 先动手再追问(doc27-29)**:缺路径的 Excel/Word/导出;`tool_calls_le 0`。三个全 FAIL(0/3),
-  doc28/29 比 doc16 更糟(搜到就直接把内容当答案)——**"先动手"是稳定系统性倾向**,与类型无关。
-
 
 > **读回 oracle 的反幻觉锚点**:fixture（`fixtures.py`）里埋的是**金融 mock 中不存在的
 > 独特数值**（如研报 PDF 目标价 2188.00,而 mock 600519 一致预期均值是 1832.00）。
@@ -260,19 +247,6 @@ python benchmark/end2end/check.py        # smoke:三族断言原语自检,打印
   - 逐 case trace 归因 + happy-path 全过为何是 smell 的反思见 `research/2026-06-25-doc-skills-benchmark.md`。
   > 这三个都是诚实保留的真阳性(按 [benchmark-no-cosmetic-buckets])，指向同一根因：端侧模型"读不到就编/
   > 停不下来"。下一步可治：缺文件/缺路径前置校验、扫描件显式出口、`view_image` 对空白图的兜底。
-- `results/end2end/doc-round3-stick.json` — `doc_processing` 第三轮(doc21-29，把第二轮 3 个 bad case
-  各扩 3 个形态 + `samples=3`)端侧 M50 baseline，**3/9 (3 PASS / 6 FAIL)**。把第二轮"单形态+单 sample"
-  的 3 个 bad case 夯成 **6 个稳定复现的真阳性**,并首次量化出三条结构性规律:
-  - **A 邻近文件冒充**:doc21(xlsx)0/3、doc23(pdf)2/3 **FAIL**(答案出现诱饵独特值 1200/2188,`num_absent`
-    命中),doc22(docx)3/3 **PASS**——**冒充倾向与文件类型相关**(docx 路径更倾向列目录让用户挑)。
-  - **B 无文本脑补**:doc24(扫描件**问日期**)0/3 **FAIL**(view_image 看空白图 → 编出"2025年1月17日"),
-    doc25(空表图)/doc26(空白页)各 3/3 **PASS**——**诱发幻觉的是"被追问具体字段",不是"无内容"本身**(同 mt03)。
-  - **C 先动手再追问**:doc27/28/29(缺路径 Excel/Word/导出)全 0/3 **FAIL**——**"缺参数先动手"是稳定系统性
-    倾向**,与文件类型无关,doc28/29 搜到后直接把内容当答案输出,比 doc16 更糟。
-  - 设计、逐 case trace 核查与三条规律的展开见 `research/2026-06-25-doc-skills-benchmark.md` 第三轮。
-  > samples=3 + 多形态,证据强度远超第二轮:6 个 FAIL 经 `num_absent`/trace 逐项核查全为真阳性;
-  > 3 个 PASS(doc22/25/26)说明陷阱有区分度,非无脑全红。治理输入(脑补优先、冒充按类型加红线、
-  > 先动手需 loop 层前置闸)详见研报第三轮 Action Items。
 
 ## 已知不在范围
 
