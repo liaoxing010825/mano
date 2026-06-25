@@ -1,0 +1,37 @@
+<svg viewBox="0 0 500 500" width="500" height="500" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#161b22"/><stop offset="1" stop-color="#080b0f"/>
+    </linearGradient>
+    <linearGradient id="steel7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6f8fa"/><stop offset="0.2" stop-color="#c8d0da"/>
+      <stop offset="0.52" stop-color="#868f9c"/><stop offset="0.8" stop-color="#565e6a"/>
+      <stop offset="1" stop-color="#9aa2ae"/>
+    </linearGradient>
+    <linearGradient id="bar7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8edf2"/><stop offset="1" stop-color="#8a93a0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- rounded dark background -->
+
+  <!-- exact original group transform -->
+  <g transform="translate(230, 250) scale(1.5) translate(-230, -230)">
+
+    <!-- M letter — original path, now metal -->
+    <path d="M118,130 L118,330 L175,330 L175,215 L245,310 L315,215 L315,330 L372,330 L372,130 L312,130 L245,190 L205,130 Z"
+      fill="url(#steel7)" stroke="#eef2f6" stroke-width="1" stroke-linejoin="round"/>
+
+    <!-- Sound wave: left 3 visible (metal), right 4 = background-color cutout slots into the M leg -->
+    <rect x="82"  y="203" width="8" height="20" rx="4" fill="url(#bar7)"/>
+    <rect x="94"  y="193" width="8" height="40" rx="4" fill="url(#bar7)"/>
+    <rect x="106" y="183" width="8" height="60" rx="4" fill="url(#bar7)"/>
+    <rect x="118" y="175" width="8" height="80" rx="4" fill="#0a0c0f"/>
+    <rect x="130" y="183" width="8" height="60" rx="4" fill="#0a0c0f"/>
+    <rect x="142" y="193" width="8" height="40" rx="4" fill="#0a0c0f"/>
+    <rect x="154" y="203" width="8" height="20" rx="4" fill="#0a0c0f"/>
+
+    <!-- Chip bar (metal) -->
+    <rect x="384" y="130" width="10" height="200" rx="3" fill="url(#bar7)"/>
+  </g>
+</svg>
