@@ -46,17 +46,7 @@ python benchmark/end2end/run.py --n 4              # 只跑前 4 个
 
 结果落 `benchmark/results/end2end/<timestamp>.json`（或 `--out` 指定）,并打印按 scenario 分类的 pass 表。
 
-## 术语速查（读 cases.py / check.py 前先看这个）
 
-| 术语 | 是什么 | 例子 |
-|------|--------|------|
-| **原语 primitive** | 最小的单一职责判断函数,返回 `(passed, detail)` | `tool_used(trace, substr)`、`num_present(text, value)`、`file_exists(base, path)` |
-| **断言 assertion** | 一条具体检查 = 选一个原语 + 填参数,写成元组 | `("num", 1587.71)`、`("tool_used", "wind")`、`("file_exists", "processed/x.csv")` |
-| **trace** | 模型完成任务时实际调用工具的流水账(列表) | `[{"tool":"shell","args":'{"command":"..."}',"result":"..."}, ...]` |
-| **args** | 一次工具调用传入的参数(模型生成的原始 JSON 串) | `{"name": "wind"}`（skill 调用）、`{"command": "tail -3 ..."}`（shell 调用） |
-
-一个 case 的所有断言(三族,见下)**全部通过**才算 pass。trace 原语靠**子串匹配** `tool + args`,
-所以 `tool_used("wind")` 命中 args 里的 `"wind"`、`tool_used("market_data")` 命中 shell 命令里的子串。
 
 ## 维度速查（14 类 / 49 case）
 

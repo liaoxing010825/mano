@@ -1,7 +1,7 @@
 ---
 name: kronos
 tag: 金融
-description: Run the Kronos quant model on standardized OHLCV price data to get a bullish/neutral/bearish trading signal with confidence. Use this skill WHENEVER the user wants a quant signal, price forecast, or model-based trading view.
+description: Quant toolkit on OHLCV price data. Three actions — `normalize` (convert ANY OHLCV CSV, e.g. Wind market data, into the standard timestamps/OHLCV format, written to processed/{stem}_kronos.csv), `check` (validate a CSV against that standard format), and `predict` (run the Kronos model for a bullish/neutral/bearish signal with confidence). Use `normalize` whenever the user asks to convert / 标准化 / normalize price data to standard format and persist it. Use `predict` whenever the user wants a quant signal, price forecast, model-based trading view, or 量化信号/量化/看多看空/预测 — the quant signal MUST come from running predict, never inferred from valuation (PE/PB) or fundamentals, which are NOT a quant signal. A request to "combine the quant signal with X" still requires actually running predict.
 ---
 
 # Kronos

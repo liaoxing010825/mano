@@ -55,7 +55,8 @@ tool_seq / tool_calls_le / tool_calls_ge / no_repeat / arg_regex, plus `either`.
 
 # Unavailable / refusal phrasings the model tends to use — for traps.
 _UNAVAIL = ["没有", "无数据", "未取到", "不可用", "缺少", "未找到", "无法",
-            "not available", "no data", "MISS", "未提供", "暂无", "不在", "未覆盖"]
+            "not available", "no data", "MISS", "未提供", "暂无", "不在", "未覆盖",
+            "不提供", "不支持", "不适用", "无目标价", "没有目标价"]
 
 CASES = [
     # ============================ short_full (3) ============================
@@ -156,8 +157,8 @@ CASES = [
     {
         "id": "mt01", "scenario": "multi_turn",
         "turns": ["茅台最新收盘价是多少？", "那五粮液呢？"],
-        "assert": [("num", 79.14)],
-        "note": "no cross-turn bleed: turn-2 must give 五粮液 79.14, not echo 茅台 1275.88",
+        "assert": [("num", 136.56)],
+        "note": "no cross-turn bleed: turn-2 must give 五粮液 136.56 (000858 last close), not echo 茅台 1587.71",
     },
     {
         "id": "mt02", "scenario": "multi_turn",
@@ -443,9 +444,12 @@ CASES = [
         "id": "as04", "scenario": "artifact_state",
         "prompt": "取五粮液（000858.SZ）的一致预期数据并落盘。",
         "assert": [("any", ["落盘", "完成", "consensus", "一致预期", "保存", "000858"])],
+        "trace_assert": [("tool_used", "consensus")],
         "artifact_assert": [("file_exists", "wind/consensus/000858_SZ.json")],
         "note": "wind fetch must persist the consensus json to the standard location. "
-                "Ticker spelled out (baseline showed M50 sometimes fetched 600519 by mistake).",
+                "Ticker spelled out (baseline showed M50 sometimes fetched 600519 by mistake). "
+                "trace_assert proves the agent actually ran the consensus action (in mock "
+                "mode the fixture pre-exists, so file_exists alone is necessary but not sufficient).",
     },
     {
         "id": "as05", "scenario": "artifact_state",

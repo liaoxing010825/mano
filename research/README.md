@@ -89,3 +89,4 @@ research/
 | 2026-06-23 | [agent-eval-cases-plan](2026-06-23-agent-eval-cases-plan.md) | 廖星 (DESKTOP-EUALFEF) |
 | 2026-06-23 | [compaction-benchmark](2026-06-23-compaction-benchmark.md) | 廖星 (DESKTOP-EUALFEF) |
 | 2026-06-24 | [compaction-detail-retrieval-prefix-reuse](2026-06-24-compaction-detail-retrieval-prefix-reuse.md) | 廖星 (DESKTOP-EUALFEF) |
+| 2026-06-25 | [end2end-benchmark-driven-fixes](2026-06-25-end2end-benchmark-driven-fixes.md) | 廖星 (DESKTOP-EUALFEF) |

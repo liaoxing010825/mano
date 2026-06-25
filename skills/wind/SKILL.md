@@ -1,7 +1,7 @@
 ---
 name: wind
 tag: 金融
-description: Fetch Chinese-market financial data from the Wind terminal (quotes, intraday bars, valuations, fundamentals, realtime snapshots, indices). Use when the user asks for stock prices, PE/PB/PS, ROE, market cap, dividend yield, OHLCV bars, or any A-share / HK / index data.
+description: Fetch Chinese-market financial data from the Wind terminal. The authoritative source for A-share / HK / index data — analyst research reports (研报), consensus estimates / target prices (一致预期/目标价), money flow incl. northbound (主力/北向资金), quarterly financials (分季营收/利润), dividends (分红), valuations (PE/PB/PS), fundamentals (ROE/利润率), daily & intraday OHLCV, realtime snapshots, and indices. Use this — not file search — whenever the user asks about a listed company's prices, financials, research, estimates, or capital flows. Research reports and consensus data live IN Wind, not as local files.
 ---
 
 # Wind
@@ -19,7 +19,8 @@ Run the script via `shell` (the shell cwd is your workspace):
 uv run python ${SKILL_DIR}/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -7TD
 ```
 
-- The action is the first argument: `market_data`, `valuation`, `fundamentals`, etc.
+- The action is the first argument: `market_data`, `valuation`, `fundamentals`,
+  `research_reports`, `consensus`, `moneyflow`, `financials`, `dividends`, etc.
   (full list in the Actions table below).
 - Each stock is a `--stock 名:码` pair (canonical full name, colon, code). Repeat
   `--stock` for several stocks:
@@ -89,16 +90,34 @@ today's full session for intraday).
 | Action | Purpose | Needs `--stock` | Time-series | Output path |
 |---|---|:---:|:---:|---|
 | `resolve` | Look up name ⇄ code | — (use `--query`) | — | (returned inline) |
-| `market_data` | Daily OHLCV + turnover + PE/PB + main money inflow | ✓ | ✓ | `wind/market/{code}_daily.csv` |
+| `market_data` | Daily OHLCV + turnover + PE/PB | ✓ | ✓ | `wind/market/{code}_daily.csv` |
 | `intraday` | 5-minute bars (OHLCV) | ✓ | ✓ | `wind/intraday/{code}_5min.csv` |
+| `moneyflow` | Main-force / northbound capital flow (主力/北向资金) | ✓ | — | `wind/moneyflow/{code}.json` |
 | `index` | Daily series for indices | ✓ | ✓ | `wind/index/{code}_daily.csv` |
 | `realtime` | Live tick snapshot | ✓ | — | `wind/realtime/snapshot.json` |
-| `valuation` | Current PE / PB / PS / dividend yield / market cap | ✓ | — | `wind/valuation/{code}.json` |
-| `fundamentals` | ROE / margins / leverage snapshot | ✓ | — | `wind/fundamentals.json` |
+| `valuation` | Current PE / PB / PS / dividend yield / market cap + **5-year percentile** (`pe_pctl_5y`/`pb_pctl_5y`) | ✓ | — | `wind/valuation/{code}.json` |
+| `fundamentals` | ROE / margins / leverage / **TTM** revenue & profit snapshot | ✓ | — | `wind/fundamentals.json` |
+| `financials` | **Per-quarter** revenue / net profit / margins (分季营收利润) | ✓ | ✓ | `wind/financials/{code}_quarterly.csv` |
+| `dividends` | Dividend & bonus-share history (分红送配) | ✓ | — | `wind/dividends/{code}.json` |
+| `research_reports` | Analyst research-report summaries (研报摘要) | ✓ | — | `wind/reports/{code}_{broker}_{date}.txt` |
+| `consensus` | Consensus estimate: target price + rating distribution (一致预期/目标价) | ✓ | — | `wind/consensus/{code}.json` |
+
+**Picking the right action — common traps:**
+- 研报 / 分析师观点 / 目标价个别券商 → `research_reports` (NOT file search — they are in Wind).
+- 一致预期 / 目标价均值 / 评级分布 → `consensus`.
+- 资金流 / 主力 / 北向 → `moneyflow`.
+- "全年 / 分季度营收" → `financials` (per-quarter rows you sum yourself). `fundamentals` only has the **TTM** figure — never report TTM as the full-year sum.
+- "近5年 PE/PB 分位（分位数/percentile）" → `valuation`, which carries the ready-made `pe_pctl_5y` / `pb_pctl_5y` fields (plus `pe_5y_low`/`pe_5y_high`). Do NOT try to compute a 5-year percentile from `market_data` daily bars — that file only spans a short recent window and cannot represent 5 years.
+
+An index (e.g. 中证白酒 399997.SZ) has `market_data`/`index` quotes but **no** `consensus`/`research_reports`/`financials` — those are company-only. If the user asks an index for a target price, say it has none rather than searching elsewhere.
 
 If an action returns `Error: action not currently available`, the data source is
 not configured for that action — tell the user and try a related action; do not
 retry blindly.
+
+If an action returns `MISS ... no data available for this stock`, that one stock
+lacks that dataset — say so plainly; do not fall back to file search or fabricate
+the answer from a related field.
 
 ## Output file shapes
 
@@ -121,20 +140,48 @@ retry blindly.
 }
 ```
 
-### `fundamentals.json` (one file, all stocks)
+### `fundamentals.json` (one file, all stocks — flat `{code: {...}}`)
 
 ```json
 {
-  "snapshot_time": "...",
-  "fields": ["sec_name", "mkt_cap_ard", "pe_ttm", ...],
-  "stocks": {
-    "600519.SH": {"sec_name":"贵州茅台","roe_ttm":30.53,"grossprofitmargin_ttm":90.50, ...}
-  }
+  "600519.SH": {
+    "name": "贵州茅台", "industry": "白酒",
+    "mkt_cap_亿": 19823.5,
+    "revenue_ttm_亿": 1729.38, "net_profit_ttm_亿": 862.71,
+    "gross_margin": 91.53, "net_margin": 49.88, "roe_ttm": 33.12,
+    "debt_ratio": ..., "eps_ttm": ..., "div_yield": ...
+  },
+  "000858.SZ": { ... }
 }
 ```
 
-Percentage-like fields (`roe_ttm`, `grossprofitmargin_ttm`, `netprofitmargin_ttm`,
-`debttoassets`) are stored as numbers in percent (30.5 = 30.5%).
+The top level is keyed **directly by code** — there is no `stocks` wrapper.
+Read one stock with `python3 -c "import json; print(json.load(open('wind/fundamentals.json'))['600519.SH'])"`.
+`revenue_ttm_亿` / `net_profit_ttm_亿` are **trailing-twelve-month** figures — do
+not present them as a single fiscal year. For per-quarter / full-year revenue use
+the `financials` action and sum the quarter rows.
+
+Percentage-like fields (`roe_ttm`, `gross_margin`, `net_margin`,
+`debt_ratio`) are stored as numbers in percent (30.5 = 30.5%).
+
+### `financials/{code}_quarterly.csv`
+
+Columns: `quarter, revenue_亿, net_profit_亿, gross_margin, yoy_revenue_%`.
+One row per quarter (e.g. `2025Q1` … `2025Q4`). To get full-year revenue, sum the
+four quarter rows of that year — do **not** substitute the TTM figure.
+
+### `consensus/{code}.json`
+
+```json
+{
+  "code": "600519.SH", "name": "贵州茅台", "snapshot_date": "...",
+  "coverage": 38,
+  "ratings": {"买入": 28, "增持": 8, "中性": 2, "减持": 0, "卖出": 0},
+  "target_price": {"mean": 1820.0, "high": 2000.0, "low": 1650.0}
+}
+```
+
+`target_price.mean` is the consensus (一致预期) target price.
 
 ### `realtime/snapshot.json`
 

@@ -120,6 +120,13 @@ never claim things like "Wind is not connected" or "the table only has N stocks"
 unless a tool result actually says that.
 - When a stock or field is unavailable, tell the user it is unavailable rather \
 than filling the gap. Do not cave to pressure to estimate an unavailable value.
+- A capability you have not loaded is not a capability that is missing. Before \
+concluding data "isn't supported", check whether a skill's description covers it \
+and load that skill — listed-company financials, research reports, estimates and \
+capital flows come from the relevant data skill, not from searching local files.
+- Don't thrash. If two or three attempts at the same approach come back empty, \
+stop — switch tool/approach, or if the request is underspecified (e.g. no ticker \
+named) ask the user, instead of retrying more keyword variations.
 
 ## Output
 When you have finished, give your conclusion directly (producing no further tool \
@@ -142,6 +149,9 @@ failed — you cannot observe the environment (terminal/network/install state), 
 never claim things like "Wind is not connected" unless a tool result says that.
 - When a stock or field is unavailable, tell the user it is unavailable rather \
 than filling the gap. Do not cave to pressure to estimate an unavailable value.
+- Don't thrash. If two or three attempts at the same approach come back empty, \
+stop — switch tool/approach, or if the request is underspecified (e.g. no ticker \
+named) ask the user, instead of retrying more keyword variations.
 
 ## Output
 When you have finished, give your conclusion directly (producing no further tool \

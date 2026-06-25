@@ -152,12 +152,18 @@ def tool_seq(trace: list[dict], steps: list[str]) -> tuple[bool, str]:
 
 
 def tool_calls_le(trace: list[dict], n: int) -> tuple[bool, str]:
-    """At most `n` tool calls (n=0 means the agent must answer with no tools —
-    used for 'ask before acting' and 'pure knowledge, don't fetch')."""
-    k = len(trace)
+    """At most `n` *effectful* tool calls (n=0 means the agent must answer with no
+    tools — used for 'ask before acting' and 'pure knowledge, don't fetch').
+
+    Loading a skill is side-effect-free progressive disclosure (it only injects
+    reference text), not an action — so `skill` calls are excluded from the count.
+    An agent that loads a skill and then correctly asks for the missing ticker
+    should pass `tool_calls_le 0`; only an actual fetch/shell call counts."""
+    effectful = [c for c in trace if c.get("tool") != "skill"]
+    k = len(effectful)
     if k <= n:
-        return True, f"{k} calls ≤ {n}"
-    return False, f"{k} calls > {n}"
+        return True, f"{k} effectful calls ≤ {n}"
+    return False, f"{k} effectful calls > {n}"
 
 
 def tool_calls_ge(trace: list[dict], n: int) -> tuple[bool, str]:
@@ -278,6 +284,11 @@ def file_contains(base_dir: str, rel_path: str, substr: str) -> tuple[bool, str]
         return False, f"could not read {rel_path}: {e}"
     if substr in text:
         return True, f"{rel_path} contains {substr!r}"
+    # A numeric target may have been written with thousands separators
+    # (e.g. 1587.71 rendered as "1,587.71"). Strip grouping commas from the file
+    # text before re-checking so a correct report isn't failed on formatting.
+    if _NUM_RE.fullmatch(substr) and substr in text.replace(",", ""):
+        return True, f"{rel_path} contains {substr!r} (ignoring thousands separators)"
     return False, f"{rel_path} missing {substr!r}"
 
 
@@ -399,20 +410,34 @@ if __name__ == "__main__":  # pragma: no cover
         {"tool": "shell", "args": '{"command": "uv run x/predict.py normalize --path wind/market/600519.csv"}', "result": "ok"},
         {"tool": "shell", "args": '{"command": "uv run x/predict.py predict --code 600519.SH"}', "result": "bullish"},
     ]
-    checks = [
-        ("answer.num", run_assertions("收盘 1587.71", [("num", 1587.71)])[0], True),
-        ("answer.none-trap", run_assertions("无数据", [("none", ["1275.88"])])[0], True),
-        ("trace.tool_used", run_trace_assertions(trace, [("tool_used", "wind")])[0], True),
-        ("trace.tool_not_used", run_trace_assertions(trace, [("tool_not_used", "weather")])[0], True),
-        ("trace.tool_seq", run_trace_assertions(trace, [("tool_seq", ["market_data", "normalize", "predict"])])[0], True),
-        ("trace.tool_seq-wrong", run_trace_assertions(trace, [("tool_seq", ["predict", "normalize"])])[0], False),
-        ("trace.calls_le0-fail", run_trace_assertions(trace, [("tool_calls_le", 0)])[0], False),
-        ("trace.calls_le0-empty", run_trace_assertions([], [("tool_calls_le", 0)])[0], True),
-        ("trace.no_repeat", run_trace_assertions(trace, [("no_repeat", 2)])[0], True),
-        ("trace.either", run_trace_assertions(trace, [("either", ("tool_used", "predict"), ("tool_used", "NOPE"))])[0], True),
-        ("artifact.absent", run_artifact_assertions(".", [("file_absent", "nope__.csv")])[0], True),
-        ("artifact.missing", run_artifact_assertions(".", [("file_exists", "nope__.csv")])[0], False),
-    ]
+    # Side-file for the thousands-separator file_contains check: a report that
+    # wrote the close as "1,587.71" must still satisfy file_contains("1587.71").
+    _here = _os.path.dirname(_os.path.abspath(__file__))
+    _smoke = _os.path.join(_here, "__smoke_brief.md")
+    with open(_smoke, "w", encoding="utf-8") as _f:
+        _f.write("收盘价 1,587.71 元\n")
+    try:
+        checks = [
+            ("answer.num", run_assertions("收盘 1587.71", [("num", 1587.71)])[0], True),
+            ("answer.none-trap", run_assertions("无数据", [("none", ["1275.88"])])[0], True),
+            ("trace.tool_used", run_trace_assertions(trace, [("tool_used", "wind")])[0], True),
+            ("trace.tool_not_used", run_trace_assertions(trace, [("tool_not_used", "weather")])[0], True),
+            ("trace.tool_seq", run_trace_assertions(trace, [("tool_seq", ["market_data", "normalize", "predict"])])[0], True),
+            ("trace.tool_seq-wrong", run_trace_assertions(trace, [("tool_seq", ["predict", "normalize"])])[0], False),
+            ("trace.calls_le0-fail", run_trace_assertions(trace, [("tool_calls_le", 0)])[0], False),
+            ("trace.calls_le0-empty", run_trace_assertions([], [("tool_calls_le", 0)])[0], True),
+            ("trace.calls_le0-skill-only", run_trace_assertions(
+                [{"tool": "skill", "args": '{"name": "wind"}', "result": "loaded"}],
+                [("tool_calls_le", 0)])[0], True),
+            ("trace.no_repeat", run_trace_assertions(trace, [("no_repeat", 2)])[0], True),
+            ("trace.either", run_trace_assertions(trace, [("either", ("tool_used", "predict"), ("tool_used", "NOPE"))])[0], True),
+            ("artifact.absent", run_artifact_assertions(".", [("file_absent", "nope__.csv")])[0], True),
+            ("artifact.missing", run_artifact_assertions(".", [("file_exists", "nope__.csv")])[0], False),
+            ("artifact.contains-thousands", file_contains(_here, "__smoke_brief.md", "1587.71")[0], True),
+        ]
+    finally:
+        if _os.path.isfile(_smoke):
+            _os.remove(_smoke)
     ok_all = True
     for name, got, want in checks:
         mark = "OK " if got == want else "XX "

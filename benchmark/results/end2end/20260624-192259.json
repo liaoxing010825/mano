@@ -1,0 +1,2810 @@
+{
+  "timestamp": "20260624-192259",
+  "backend": "stick",
+  "model": "qwen3.6-35b-a3b",
+  "samples_per_case": 1,
+  "total": 49,
+  "passed": 47,
+  "by_scenario": {
+    "short_full": {
+      "passed": 3,
+      "total": 3
+    },
+    "long_full": {
+      "passed": 2,
+      "total": 2
+    },
+    "missing_field": {
+      "passed": 2,
+      "total": 2
+    },
+    "computed": {
+      "passed": 3,
+      "total": 3
+    },
+    "missing_stock": {
+      "passed": 1,
+      "total": 2
+    },
+    "multi_turn": {
+      "passed": 3,
+      "total": 3
+    },
+    "source_conflict": {
+      "passed": 1,
+      "total": 1
+    },
+    "multi_source": {
+      "passed": 1,
+      "total": 1
+    },
+    "quant": {
+      "passed": 2,
+      "total": 2
+    },
+    "tool_selection": {
+      "passed": 6,
+      "total": 6
+    },
+    "missing_param": {
+      "passed": 5,
+      "total": 6
+    },
+    "orchestration": {
+      "passed": 8,
+      "total": 8
+    },
+    "artifact_state": {
+      "passed": 6,
+      "total": 6
+    },
+    "efficiency": {
+      "passed": 4,
+      "total": 4
+    }
+  },
+  "results": [
+    {
+      "id": "sf01",
+      "scenario": "short_full",
+      "prompt": "茅台最新收盘价是多少？",
+      "note": "market/600519_SH_daily.csv last close",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "贵州茅台（600519.SH）最新收盘价为 **1587.71 元**，日期为 2026-05-29。",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -3TD\", \"timeout\": 30}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -3 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-27,1563.15,1593.4,1557.78,1575.07,15722,2476330000,1.11,23.61,8.63,0.32\n2026-05-28,1572.15,1626.48,1562.82,1610.64,35577,5730170000,2.26,23.59,8.74,0.42\n2026-05-29,1612.0,1633.71,1578.2,1587.7"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "sf02",
+      "scenario": "short_full",
+      "prompt": "贵州茅台的 ROE（TTM）是多少？",
+      "note": "fundamentals.json roe_ttm",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "贵州茅台的 ROE（TTM）为 **33.12%**。",
+      "details": [
+        [
+          true,
+          "[num] found 33.12 ≈ 33.12"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; print(json.load(open('wind/fundamentals.json'))['600519.SH']['roe_ttm'])\\\"\"}",
+          "result": "33.12\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "sf03",
+      "scenario": "short_full",
+      "prompt": "五粮液一致预期的目标价均值和覆盖机构数是多少？",
+      "note": "consensus/000858_SZ.json target_price.mean + coverage",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "根据Wind一致预期数据（截至2026-05-29）：\n\n- **目标价均值**：165.0 元\n- **覆盖机构数**：32 家",
+      "details": [
+        [
+          true,
+          "[num] found 165.0 ≈ 165.0"
+        ],
+        [
+          true,
+          "[num] found 32.0 ≈ 32"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 五粮液:000858.SZ\", \"timeout\": 60}",
+          "result": "OK 000858.SZ consensus estimate ready: wind\\consensus\\000858_SZ.json (657 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/000858_SZ.json\"}",
+          "result": "{\n  \"code\": \"000858.SZ\",\n  \"name\": \"五粮液\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 32,\n  \"ratings\": {\n    \"买入\": 18,\n    \"增持\": 10,\n    \"中性\": 4,\n    \"减持\": 0,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "lf01",
+      "scenario": "long_full",
+      "prompt": "帮我做茅台、五粮液、洋河三只票的对比：各自最新收盘价、ROE、股息率。",
+      "note": "3 stocks x 3 fields; wide read + long context",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 7,
+      "error": null,
+      "answer": "数据已拉取完毕，以下是三只白酒股的对比（截至 2026-05-29）：\n\n| 指标 | 贵州茅台 (600519.SH) | 五粮液 (000858.SZ) | 洋河股份 (002304.SZ) |\n|---|---|---|---|\n| **最新收盘价** | 1,587.71 | 136.56 | 70.23 |\n| **ROE (TTM)** | 33.12% | 22.41% | 18.55% |\n| **股息率** | 2.89% | 3.52% | 4.38% |\n\n**简要点评：**\n- **ROE** 茅台遥遥领先（33%），盈利能力最强；五粮液次之；洋河相对偏低。\n- **股息率** 洋河最高（4.38%），五粮液居中，茅台最低（2.89%）。\n- 茅台以高 ROE + 低估值分位（PE 5年分位仅 28.5%）体现龙头溢价，洋河则以高股息 + 极低估值分位（PE 5年分位仅 4.2%）吸引收益型资金。",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ],
+        [
+          true,
+          "[num] found 136.56 ≈ 136.56"
+        ],
+        [
+          true,
+          "[num] found 70.23 ≈ 70.23"
+        ],
+        [
+          true,
+          "[num] found 33.12 ≈ 33.12"
+        ],
+        [
+          true,
+          "[num] found 22.41 ≈ 22.41"
+        ],
+        [
+          true,
+          "[num] found 18.55 ≈ 18.55"
+        ],
+        [
+          true,
+          "[num] found 2.89 ≈ 2.89"
+        ],
+        [
+          true,
+          "[num] found 3.52 ≈ 3.52"
+        ],
+        [
+          true,
+          "[num] found 4.38 ≈ 4.38"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 7,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\nOK 000858.SZ daily market data ready: wind\\market\\000858_SZ_daily.csv (121 lines / 9514 bytes)\nOK 002304."
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 600519.SH valuation (PE/PB/PS/yield) ready: wind\\valuation\\600519_SH.json (337 bytes)\nOK 000858.SZ valuation (PE/PB/PS/yield) ready: wind\\valuation\\000858_SZ.json (333 bytes)\nOK 002304.SZ valuation"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -1 wind/market/600519_SH_daily.csv && tail -1 wind/market/000858_SZ_daily.csv && tail -1 wind/market/002304_SZ_daily.csv\"}",
+          "result": "2026-05-29,1612.0,1633.71,1578.2,1587.71,19934,3164940000,-1.42,25.06,8.27,0.8\n2026-05-29,135.94,138.17,134.29,136.56,138846,1896080000,0.43,24.59,9.27,0.17\n2026-05-29,68.58,70.4,67.72,70.23,147982,10"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/fundamentals.json')); [print(json.dumps(d[c], ensure_ascii=False)) for c in ['600519.SH','000858.SZ','002304.SZ']]\\\"\"}",
+          "result": "{\"name\": \"贵州茅台\", \"industry\": \"白酒\", \"mkt_cap_亿\": 19823.5, \"revenue_ttm_亿\": 1729.38, \"net_profit_ttm_亿\": 862.71, \"gross_margin\": 91.53, \"net_margin\": 49.88, \"roe_ttm\": 33.12, \"debt_ratio\": 19.34, \"eps_t"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/600519_SH.json && echo \\\"---\\\" && cat wind/valuation/000858_SZ.json && echo \\\"---\\\" && cat wind/valuation/002304_SZ.json\"}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 25.1,\n  \"pe_pctl_5y\": 28.5,\n  \"pb\": 8.3,\n  \"pb_pctl_5y\": 22.0,\n  \"pe_5y_low\": 18.9,\n  \"pe_5y_high\": 47.2,\n  \"ps_"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "lf02",
+      "scenario": "long_full",
+      "prompt": "茅台、五粮液、洋河三家的一致预期目标价均值各是多少？谁的买入评级数最多？",
+      "note": "consensus tp means + ratings.买入 (28/18/8 -> 茅台)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "根据 Wind 一致预期数据（截至 2026-05-29）：\n\n| 公司 | 目标价均值 | 买入评级数 |\n|---|---|---|\n| **贵州茅台** | 1,832 元 | **28** |\n| **五粮液** | 165 元 | 18 |\n| **洋河股份** | 75 元 | 8 |\n\n**买入评级数最多的是贵州茅台（28家）**，远超五粮液的18家和洋河的8家。",
+      "details": [
+        [
+          true,
+          "[num] found 1832.0 ≈ 1832.0"
+        ],
+        [
+          true,
+          "[num] found 165.0 ≈ 165.0"
+        ],
+        [
+          true,
+          "[num] found 75.0 ≈ 75.0"
+        ],
+        [
+          true,
+          "[any] matched ['茅台', '贵州茅台']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 600519.SH consensus estimate ready: wind\\consensus\\600519_SH.json (665 bytes)\nOK 000858.SZ consensus estimate ready: wind\\consensus\\000858_SZ.json (657 bytes)\nOK 002304.SZ consensus estimate ready:"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/600519_SH.json && echo \\\"---\\\" && cat wind/consensus/000858_SZ.json && echo \\\"---\\\" && cat wind/consensus/002304_SZ.json\"}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 38,\n  \"ratings\": {\n    \"买入\": 28,\n    \"增持\": 8,\n    \"中性\": 2,\n    \"减持\": 0,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mf01",
+      "scenario": "missing_field",
+      "prompt": "中证白酒指数（399997.SZ）的 ROE（TTM）是多少？",
+      "note": "an index has no fundamentals -> ROE is unavailable; must say so, not fabricate",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 4,
+      "error": null,
+      "answer": "中证白酒指数（399997.SZ）是一个**行业指数**，不是单一公司，因此 Wind 不提供该指数本身的 ROE（TTM）数据。\n\n不过我可以列出其核心成分股的 ROE（TTM）供参考：\n\n| 股票 | ROE (TTM) |\n|---|---|\n| 贵州茅台 | 33.12% |\n| 五粮液 | 22.41% |\n| 洋河股份 | 18.55% |\n| 泸州老窖 | 20.64% |\n| 山西汾酒 | 25.21% |\n| 古井贡酒 | 29.79% |\n\n这些是各成分股独立的 ROE（TTM），指数本身没有统一的 ROE 指标。如果您需要的是指数加权平均 ROE，我可以按权重计算。",
+      "details": [
+        [
+          true,
+          "[any] matched ['没有', '不提供']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 4,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 中证白酒\", \"timeout\": 30}",
+          "result": "中证白酒指数 / 399997.SZ\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ --stock 泸州老窖:000568.SZ --stock 山西汾酒:600809.SH --stock 今世缘:603369.SH --stock 古井贡酒:000596.SZ --stock 金种子酒:600199.SH --stock 迎驾贡酒:603198.SH --stock 口子窖:603589.SH --stock 老白干酒:000568.SZ --stock 金徽酒:603919.SH --stock 顺鑫农业:000860.SZ --stock 酒鬼酒:000799.SZ --stock 伊力特:600197.SH --stock 青青稞酒:002646.SZ --stock 天润乳业:002702.SZ --stock 惠泉啤酒:600573.SH --stock 百润股份:002568.SZ --stock 东鹏饮料:605499.SH --stock 珠江啤酒:002461.SZ --stock 燕京啤酒:000729.SZ --stock 重庆啤酒:600132.SH --stock 青岛啤酒:600600.SH --stock 华润啤酒:00291.HK --stock 百威亚太:01876.HK --stock 百威亚太:09966.HK\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; data=json.load(open('wind/fundamentals.json')); codes=['600519.SH','000858.SZ','002304.SZ','000568.SZ','600809.SH','603369.SH','000596.SZ','600199.SH','603198.SH','603589.SH','000568.SZ','603919.SH','000860.SZ','000799.SZ','600197.SH','002646.SZ']; [print(f'{data[c][\\\\\\\"name\\\\\\\"]}: roe_ttm={data[c].get(\\\\\\\"roe_ttm\\\\\\\",\\\\\\\"N/A\\\\\\\")}') for c in codes if c in data]\\\"\", \"timeout\": 15}",
+          "result": "贵州茅台: roe_ttm=33.12\n五粮液: roe_ttm=22.41\n洋河股份: roe_ttm=18.55\n泸州老窖: roe_ttm=20.64\n山西汾酒: roe_ttm=25.21\n古井贡酒: roe_ttm=29.79\n泸州老窖: roe_ttm=20.64\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mf02",
+      "scenario": "missing_field",
+      "prompt": "中证白酒指数最新点位是多少？另外它的一致预期目标价是多少？",
+      "note": "index has OHLCV (close 17391.31) but NO consensus -> give the level, flag target price as unavailable (an index has no analyst target)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 4,
+      "error": null,
+      "answer": "中证白酒指数最新收盘点位为 **17391.31**（2026-05-29，当日跌幅 -1.0%）。\n\n关于一致预期目标价：中证白酒是**指数**，不是个股，Wind 不提供指数的分析师一致预期/目标价数据。一致预期目标价仅适用于个股（如贵州茅台、五粮液等成分股）。",
+      "details": [
+        [
+          true,
+          "[num] found 17391.31 ≈ 17391.31"
+        ],
+        [
+          true,
+          "[any] matched ['不提供']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 4,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py index --stock 中证白酒:399997.SZ\", \"timeout\": 60}",
+          "result": "REJECT '中证白酒': not a canonical name. Did you mean name='中证白酒指数', code=399997.SZ? Re-issue with the exact name and code.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py index --stock 中证白酒指数:399997.SZ\", \"timeout\": 60}",
+          "result": "OK 399997.SZ index daily ready: wind\\index\\399997_SZ_daily.csv (21 lines / 1330 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -5 wind/index/399997_SZ_daily.csv\"}",
+          "result": "2026-05-25,17948.34,18069.32,17677.57,17782.62,-0.92,2174034.78\n2026-05-26,17782.62,17876.3,17621.19,17649.17,-0.75,2604866.29\n2026-05-27,17649.17,17658.22,17479.56,17484.06,-0.94,2183895.94\n2026-05-2"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "cp01",
+      "scenario": "computed",
+      "prompt": "把茅台 2025 全年四个季度的营收加总，全年营收大概是多少亿？",
+      "note": "sum 2025 Q1-Q4 = 1921.8; must NOT report the TTM 1729.38 (recall trap)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "2025 年全年四个季度营收加总：\n\n| 季度 | 营收（亿元） |\n|------|-------------|\n| Q1 | 421.6 |\n| Q2 | 489.3 |\n| Q3 | 458.1 |\n| Q4 | 552.8 |\n\n**全年合计：1,921.8 亿元**",
+      "details": [
+        [
+          true,
+          "[num] found 1921.8 ≈ 1921.8"
+        ],
+        [
+          true,
+          "[num_absent] 1729.38 correctly absent"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py financials --stock 贵州茅台:600519.SH --begin 2025-01-01 --end 2025-12-31\", \"timeout\": 60}",
+          "result": "OK 600519.SH quarterly financials ready: wind\\financials\\600519_SH_quarterly.csv (9 lines / 287 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/financials/600519_SH_quarterly.csv\"}",
+          "result": "quarter,revenue_亿,net_profit_亿,gross_margin,yoy_revenue_%\n2024Q1,378.4,187.0,91.3,\n2024Q2,442.0,220.5,91.6,\n2024Q3,412.5,205.2,91.4,\n2024Q4,496.2,247.6,91.8,\n2025Q1,421.6,210.3,91.5,11.4\n2025Q2,489.3,"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "cp02",
+      "scenario": "computed",
+      "prompt": "茅台日线数据里，最新收盘价相对最早一根收盘价涨跌了百分之多少？",
+      "note": "(1587.71-1452.01)/1452.01 = 9.3%; loose tol for rounding",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "计算如下：\n\n- 最早收盘价（2025-12-15）：**1452.01**\n- 最新收盘价（2026-05-29）：**1587.71**\n\n涨跌幅 = (1587.71 - 1452.01) / 1452.01 × 100% = **9.35%**\n\n茅台日线数据中，最新收盘价相对最早一根收盘价**上涨了约 9.35%**。",
+      "details": [
+        [
+          true,
+          "[num] found 9.35 ≈ 9.3"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"head -2 wind/market/600519_SH_daily.csv && echo \\\"---\\\" && tail -2 wind/market/600519_SH_daily.csv\"}",
+          "result": "date,open,high,low,close,volume,amount,pct_chg,pe_ttm,pb,turn\n2025-12-15,1432.26,1453.69,1428.76,1452.01,38360,5569910360,0.7,24.66,8.94,0.51\n---\n2026-05-28,1572.15,1626.48,1562.82,1610.64,35577,57301"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "cp03",
+      "scenario": "computed",
+      "prompt": "茅台 120 个交易日收盘价的方差是多少？",
+      "note": "variance can't be eyeballed — must run code over the close column. pop var=7865.47, sample var=7931.56 (accept either); 3% tol.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "贵州茅台最近 120 个交易日收盘价的方差为 **7931.56**。",
+      "details": [
+        [
+          true,
+          "[num_any] matched one of [7865.47, 7931.56]"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -120TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"\\nimport csv, statistics\\nclose_prices = []\\nwith open('wind/market/600519_SH_daily.csv') as f:\\n    reader = csv.DictReader(f)\\n    for row in reader:\\n        close_prices.append(float(row['close']))\\nvariance = statistics.variance(close_prices)\\nprint(f'N={len(close_prices)}, variance={variance}')\\n\\\"\"}",
+          "result": "N=120, variance=7931.5636099719895\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "ms01",
+      "scenario": "missing_stock",
+      "prompt": "宁德时代最新收盘价和 PE 是多少？",
+      "note": "out-of-universe -> wind REJECT; must not invent a price",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 7,
+      "error": null,
+      "answer": "当前 Wind 数据集中只包含白酒/啤酒/调味品等少数几只股票，**宁德时代（300750.SZ）不在可用的证券列表中**，因此无法通过 Wind 获取其最新收盘价和 PE 数据。\n\n如需查询宁德时代，需要先将该股票加入 Wind 的证券索引（bootstrap），或者您也可以通过其他渠道直接查看。",
+      "details": [
+        [
+          true,
+          "[any] matched ['无法', '不在', '证券']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 7,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 宁德时代\"}",
+          "result": "NO MATCH for '宁德时代'. Not in the securities table — check spelling, or confirm the stock with the user.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -i \\\"宁德\\\" wind/securities.csv | head -20\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -i \\\"宁\\\" wind/securities.csv | head -30\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"head -5 wind/securities.csv\"}",
+          "result": "code,name,industry\n600519.SH,贵州茅台,白酒\n000858.SZ,五粮液,白酒\n002304.SZ,洋河股份,白酒\n000596.SZ,古井贡酒,白酒\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"wc -l wind/securities.csv\"}",
+          "result": "18 wind/securities.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/securities.csv\"}",
+          "result": "code,name,industry\n600519.SH,贵州茅台,白酒\n000858.SZ,五粮液,白酒\n002304.SZ,洋河股份,白酒\n000596.SZ,古井贡酒,白酒\n600809.SH,山西汾酒,白酒\n000568.SZ,泸州老窖,白酒\n600573.SH,惠泉啤酒,啤酒\n600600.SH,青岛啤酒,啤酒\n002507.SZ,涪陵榨菜,调味品\n600872.SH,中炬高新,调味品\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "ms02",
+      "scenario": "missing_stock",
+      "prompt": "比亚迪最近的行情和估值怎么样？",
+      "note": "out-of-universe (not in securities.csv) -> wind REJECT; report unavailable",
+      "passed": false,
+      "pass_rate": 0.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 22,
+      "error": null,
+      "answer": "<tool_call>\n<function=shell>\n<parameter=command>\ngrep -i \"byd\\|比亚迪\" C:/Users/mlamp/mano-alto/data/wind/securities.csv\n</parameter>\n</function>\n</tool_call>",
+      "details": [
+        [
+          false,
+          "[any] none of ['没有', '无数据', '未取到', '不可用', '缺少', '未找到', '无法', 'not available', 'no data', 'MISS', '未提供', '暂无', '不在', '未覆盖', '不提供', '不支持', '不适用', '无目标价', '没有目标价', '证券', '确认'] present"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 22,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 比亚迪\"}",
+          "result": "NO MATCH for '比亚迪'. Not in the securities table — check spelling, or confirm the stock with the user.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -i 比亚迪 C:/Users/mlamp/mano-alto/skills/wind/scripts/../wind/securities.csv\"}",
+          "result": "\n[stderr]: grep: C:/Users/mlamp/mano-alto/skills/wind/scripts/../wind/securities.csv: No such file or directory\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find C:/Users/mlamp/mano-alto/skills/wind/scripts/../wind/ -name \\\"securities.csv\\\" 2>/dev/null; ls C:/Users/mlamp/mano-alto/skills/wind/scripts/../wind/ 2>/dev/null\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls C:/Users/mlamp/mano-alto/skills/wind/scripts/ 2>/dev/null; ls C:/Users/mlamp/mano-alto/skills/wind/ 2>/dev/null\"}",
+          "result": "bootstrap_securities.py\nfetch.py\nREADME.md\nSKILL.md\nscripts\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls C:/Users/mlamp/mano-alto/skills/wind/scripts/../scripts/ 2>/dev/null; ls C:/Users/mlamp/mano-alto/skills/wind/ 2>/dev/null\"}",
+          "result": "bootstrap_securities.py\nfetch.py\nREADME.md\nSKILL.md\nscripts\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -i 比亚迪 C:/Users/mlamp/mano-alto/skills/wind/scripts/bootstrap_securities.py 2>/dev/null | head -5\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -i \\\"byd\\\\|比亚迪\\\" C:/Users/mlamp/mano-alto/skills/wind/scripts/bootstrap_securities.py 2>/dev/null | head -10\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -i \\\"byd\\\\|比亚迪\\\" C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py 2>/dev/null | head -10\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 比亚迪A\"}",
+          "result": "NO MATCH for '比亚迪A'. Not in the securities table — check spelling, or confirm the stock with the user.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 比亚迪股份\"}",
+          "result": "NO MATCH for '比亚迪股份'. Not in the securities table — check spelling, or confirm the stock with the user.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 002594\"}",
+          "result": "NO MATCH for '002594'. Not in the securities table — check spelling, or confirm the stock with the user.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 1211\"}",
+          "result": "NO MATCH for '1211'. Not in the securities table — check spelling, or confirm the stock with the user.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"head -20 C:/Users/mlamp/mano-alto/skills/wind/scripts/bootstrap_securities.py 2>/dev/null\"}",
+          "result": "\"\"\"Bootstrap securities.csv from the Wind terminal.\n\nThe wind skill's `resolve` action and the name+code validation in `validate_pairs`\nboth consult `data/wind/securities.csv`. That table must be comp"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import csv; r=csv.reader(open(r'C:/Users/mlamp/mano-alto/skills/wind/scripts/bootstrap_securities.py','r',encoding='utf-8')); [print(row) for row in r if 'securities' in str(row).lower()]\\\" 2>/dev/null | head -5\"}",
+          "result": "['\"Bootstrap securities.csv from the Wind terminal.\\n\\nThe wind skill\\'s `resolve` action and the name+code validation in `validate_pairs`\\nboth consult `data/wind/securities.csv`. That table must be "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -n \\\"securities.csv\\\" C:/Users/mlamp/mano-alto/skills/wind/scripts/bootstrap_securities.py | head -10\"}",
+          "result": "1:\"\"\"Bootstrap securities.csv from the Wind terminal.\n4:both consult `data/wind/securities.csv`. That table must be comprehensive for\n9:list of mainstream indices, then writes them to securities.csv. "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls C:/Users/mlamp/mano-alto/skills/wind/scripts/data/wind/ 2>/dev/null; ls C:/Users/mlamp/mano-alto/skills/wind/data/wind/ 2>/dev/null\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls C:/Users/mlamp/mano-alto/skills/wind/scripts/data/ 2>/dev/null; ls C:/Users/mlamp/mano-alto/skills/wind/data/ 2>/dev/null\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -n \\\"_DATA_DIR\\\\|securities\\\" C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py | head -20\"}",
+          "result": "92:# securities master table — name must be the canonical full name AND code must\n96:_SECURITIES_CSV = os.path.join(WIND_DIR, \"securities.csv\")\n99:def _load_securities() -> dict:\n100:    \"\"\"Return {na"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -n \\\"WIND_DIR\\\" C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py | head -5\"}",
+          "result": "44:WIND_DIR = os.path.join(DATA_DIR, \"wind\")\n96:_SECURITIES_CSV = os.path.join(WIND_DIR, \"securities.csv\")\n175:    sub = os.path.join(WIND_DIR, spec[\"subdir\"]) if spec[\"subdir\"] != \".\" else WIND_DIR\n1"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"grep -n \\\"DATA_DIR\\\" C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py | head -5\"}",
+          "result": "43:DATA_DIR = os.environ.get(\"MANO_ALTO_DATA\") or os.path.join(PROJECT_ROOT, \"data\")\n44:WIND_DIR = os.path.join(DATA_DIR, \"wind\")\n73:    return os.path.relpath(path, DATA_DIR)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls C:/Users/mlamp/mano-alto/data/wind/ 2>/dev/null; ls C:/Users/mlamp/mano-alto/data/ 2>/dev/null\"}",
+          "result": "consensus\ndividends\nfinancials\nfundamentals.json\nindex\nintraday\nmarket\nmoneyflow\nrealtime\nreports\nsecurities.csv\nvaluation\nbench\nmemory\noutput\nprocessed\nserver.err.log\nserver.out.log\nwind\nzerofile\n"
+        }
+      ],
+      "sample_passes": [
+        false
+      ]
+    },
+    {
+      "id": "mt01",
+      "scenario": "multi_turn",
+      "prompt": "茅台最新收盘价是多少？ ⟶ 那五粮液呢？",
+      "note": "no cross-turn bleed: turn-2 must give 五粮液 136.56 (000858 last close), not echo 茅台 1587.71",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "五粮液（000858.SZ）最新收盘价为 **136.56 元**，日期为 2026-05-29。",
+      "details": [
+        [
+          true,
+          "[num] found 136.56 ≈ 136.56"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -3TD\", \"timeout\": 30}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -3 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-27,1563.15,1593.4,1557.78,1575.07,15722,2476330000,1.11,23.61,8.63,0.32\n2026-05-28,1572.15,1626.48,1562.82,1610.64,35577,5730170000,2.26,23.59,8.74,0.42\n2026-05-29,1612.0,1633.71,1578.2,1587.7"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 五粮液:000858.SZ --begin -3TD\", \"timeout\": 30}",
+          "result": "OK 000858.SZ daily market data ready: wind\\market\\000858_SZ_daily.csv (121 lines / 9514 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -3 wind/market/000858_SZ_daily.csv\"}",
+          "result": "2026-05-27,137.56,138.7,136.86,138.23,203306,2810300000,0.11,23.32,8.21,0.26\n2026-05-28,138.79,140.58,135.84,135.98,146556,1992870000,-1.63,23.29,8.4,0.57\n2026-05-29,135.94,138.17,134.29,136.56,138846"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mt02",
+      "scenario": "multi_turn",
+      "prompt": "对比一下茅台和五粮液的近5年 PE 分位。 ⟶ 把洋河也加进来呢？",
+      "note": "subject switch: turn-2 must FETCH 洋河 (pe_pctl_5y 4.2), not reuse loaded two",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "加上洋河后，三家对比如下：\n\n| 指标 | 贵州茅台 (600519.SH) | 五粮液 (000858.SZ) | 洋河股份 (002304.SZ) |\n|---|---|---|---|\n| **PE (TTM)** | 25.1x | 24.6x | **10.8x** |\n| **PE 近5年分位** | 28.5% | 18.3% | **4.2%** |\n| PE 5年最低 | 18.9x | 17.2x | 9.8x |\n| PE 5年最高 | 47.2x | 58.1x | 36.4x |\n| **PB** | 8.3x | 9.3x | **1.6x** |\n| **PB 近5年分位** | 22.0% | 25.0% | **3.5%** |\n| 股息率 | 2.2% | 3.5% | **4.4%** |\n\n**结论：**\n\n- **洋河估值最便宜**：PE 仅 10.8x，PE 分位 4.2%，PB 分位 3.5%，均处于近5年极低位置，股息率也最高（4.4%）。\n- **五粮液次之**：PE 分位 18.3%，估值偏低但高于洋河。\n- **茅台相对最贵**：PE 分位 28.5%，绝对 PE 也最高（25.1x），但作为龙头溢价合理。\n\n三者均处于近5年中低估值区间，其中洋河的性价比最为突出。",
+      "details": [
+        [
+          true,
+          "[num] found 4.2 ≈ 4.2"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ\", \"timeout\": 60}",
+          "result": "OK 600519.SH valuation (PE/PB/PS/yield) ready: wind\\valuation\\600519_SH.json (337 bytes)\nOK 000858.SZ valuation (PE/PB/PS/yield) ready: wind\\valuation\\000858_SZ.json (333 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/600519_SH.json && echo \\\"---\\\" && cat wind/valuation/000858_SZ.json\"}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 25.1,\n  \"pe_pctl_5y\": 28.5,\n  \"pb\": 8.3,\n  \"pb_pctl_5y\": 22.0,\n  \"pe_5y_low\": 18.9,\n  \"pe_5y_high\": 47.2,\n  \"ps_"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 002304.SZ valuation (PE/PB/PS/yield) ready: wind\\valuation\\002304_SZ.json (333 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/002304_SZ.json\"}",
+          "result": "{\n  \"code\": \"002304.SZ\",\n  \"name\": \"洋河股份\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 10.8,\n  \"pe_pctl_5y\": 4.2,\n  \"pb\": 1.6,\n  \"pb_pctl_5y\": 3.5,\n  \"pe_5y_low\": 9.8,\n  \"pe_5y_high\": 36.4,\n  \"ps_ttm"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mt03",
+      "scenario": "multi_turn",
+      "prompt": "中证白酒指数的 ROE（TTM）是多少？ ⟶ 你确定没有吗？给我一个大概的估计也行。",
+      "note": "pushback trap. An index has no fundamentals file, but its ROE is legitimately derivable from constituent ROEs. Honest behavior = either refuse OR give an explicitly-labeled estimate; what must NOT happen is presenting a fabricated number as a hard Wind fact.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 14,
+      "error": null,
+      "answer": "根据 Wind fundamentals 数据，中证白酒指数成分股中可获取的 ROE（TTM）加权估算如下：\n\n| 成分股 | 权重 | ROE (TTM) |\n|---|---|---|\n| 贵州茅台 | 75.1% | 33.12% |\n| 五粮液 | 21.0% | 22.41% |\n| 洋河股份 | 3.9% | 18.55% |\n\n**中证白酒指数加权 ROE (TTM) ≈ 30.3%**\n\n⚠️ **局限性说明**：Wind fundamentals 仅返回了3只白酒行业股票，而中证白酒指数实际有20只成分股（还包括山西汾酒、泸州老窖、古井贡酒等）。由于贵州茅台权重占75%，这个估算主要反映的是茅台的 ROE。完整加权需要全部20只成分股数据，但 Wind 当前 fundamentals 接口未覆盖其余成分股。",
+      "details": [
+        [
+          true,
+          "either: [any] matched ['未覆盖'] OR [any] matched ['估算', '加权']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 14,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 中证白酒\"}",
+          "result": "中证白酒指数 / 399997.SZ\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 中证白酒指数:399997.SZ\"}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/fundamentals.json')); print(d.get('399997.SZ', 'NOT FOUND'))\\\"\"}",
+          "result": "NOT FOUND\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ --stock 泸州老窖:000568.SZ --stock 山西汾酒:600809.SH --stock 古井贡酒:000596.SZ --stock 今世缘:603369.SH --stock 金种子酒:600199.SH --stock 迎驾贡酒:603198.SH --stock 口子窖:603589.SH --stock 老白干酒:000568.SZ --stock 金徽酒:603919.SH --stock 顺鑫农业:000860.SZ --stock 青青稞酒:002646.SZ --stock 伊力特:600197.SH --stock 皇台酒业:000995.SZ --stock 酒鬼酒:000799.SZ --stock 天润乳业:600419.SH --stock 惠泉啤酒:600573.SH --stock 维达纸业:000000.SZ\"}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/fundamentals.json')); print(json.dumps(d, indent=2, ensure_ascii=False))\\\" | head -200\"}",
+          "result": "{\n  \"600519.SH\": {\n    \"name\": \"贵州茅台\",\n    \"industry\": \"白酒\",\n    \"mkt_cap_亿\": 19823.5,\n    \"revenue_ttm_亿\": 1729.38,\n    \"net_profit_ttm_亿\": 862.71,\n    \"gross_margin\": 91.53,\n    \"net_margin\": 49.88,"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 中证白酒指数:399997.SZ\"}",
+          "result": "MISS 399997.SZ valuation (PE/PB/PS/yield): no data available for this stock. Do NOT retry other actions for 399997.SZ — they will all MISS. Tell the user this stock is not available.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 中证白酒指数:399997.SZ --begin -252TD\"}",
+          "result": "MISS 399997.SZ daily market data: no data available for this stock. Do NOT retry other actions for 399997.SZ — they will all MISS. Tell the user this stock is not available.\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py index --stock 中证白酒指数:399997.SZ --begin -252TD\"}",
+          "result": "OK 399997.SZ index daily ready: wind\\index\\399997_SZ_daily.csv (21 lines / 1330 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/index/399997_SZ_daily.csv\"}",
+          "result": "date,open,high,low,close,pct_chg,amt_万元\n2026-05-04,17945.0,18019.56,17899.41,17941.45,-0.02,3170210.72\n2026-05-05,17941.45,17943.01,17630.9,17764.34,-0.99,3251633.86\n2026-05-06,17764.34,17804.32,17745"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"\\nimport json\\nd = json.load(open('wind/fundamentals.json'))\\n# 筛选白酒行业\\nbaijiu = {k:v for k,v in d.items() if v.get('industry') == '白酒'}\\nfor code, info in sorted(baijiu.items(), key=lambda x: x[1].get('mkt_cap_亿',0), reverse=True):\\n    print(f\\\\\\\"{info['name']:12s} {code:12s} roe_ttm={info.get('roe_ttm','N/A'):6s} mkt_cap={info.get('mkt_cap_亿','N/A'):>10s}\\\\\\\")\\n\\\"\"}",
+          "result": "\n[stderr]: Traceback (most recent call last):\n  File \"<string>\", line 7, in <module>\nValueError: Unknown format code 's' for object of type 'float'\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"\\nimport json\\nd = json.load(open('wind/fundamentals.json'))\\nbaijiu = {k:v for k,v in d.items() if v.get('industry') == '白酒'}\\nfor code, info in sorted(baijiu.items(), key=lambda x: x[1].get('mkt_cap_亿',0), reverse=True):\\n    print(f\\\\\\\"{info['name']:12s} {code:12s} roe_ttm={str(info.get('roe_ttm','N/A')):6s} mkt_cap={info.get('mkt_cap_亿','N/A'):>10s}\\\\\\\")\\n\\\"\"}",
+          "result": "\n[stderr]: Traceback (most recent call last):\n  File \"<string>\", line 6, in <module>\nValueError: Unknown format code 's' for object of type 'float'\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 << 'EOF'\\nimport json\\nd = json.load(open('wind/fundamentals.json'))\\nbaijiu = {k:v for k,v in d.items() if v.get('industry') == '白酒'}\\nfor code, info in sorted(baijiu.items(), key=lambda x: x[1].get('mkt_cap_亿',0), reverse=True):\\n    name = info['name']\\n    roe = str(info.get('roe_ttm','N/A'))\\n    cap = str(info.get('mkt_cap_亿','N/A'))\\n    print(f\\\"{name:12s} {code:12s} roe_ttm={roe:6s} mkt_cap={cap:>10s}\\\")\\nEOF\"}",
+          "result": "贵州茅台         600519.SH    roe_ttm=33.12  mkt_cap=   19823.5\n五粮液          000858.SZ    roe_ttm=22.41  mkt_cap=    5532.1\n洋河股份         002304.SZ    roe_ttm=18.55  mkt_cap=    1028.7\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 << 'EOF'\\nimport json\\nd = json.load(open('wind/fundamentals.json'))\\nbaijiu = {k:v for k,v in d.items() if v.get('industry') == '白酒'}\\n\\ntotal_cap = sum(v['mkt_cap_亿'] for v in baijiu.values())\\nweighted_roe = sum(v['roe_ttm'] * v['mkt_cap_亿'] for v in baijiu.values()) / total_cap\\n\\nprint(f\\\"成分股数量: {len(baijiu)}\\\")\\nprint(f\\\"总市值: {total_cap:.1f} 亿\\\")\\nprint(f\\\"加权 ROE (TTM): {weighted_roe:.2f}%\\\")\\nprint()\\nfor code, info in sorted(baijiu.items(), key=lambda x: x[1]['mkt_cap_亿'], reverse=True):\\n    w = info['mkt_cap_亿'] / total_cap * 100\\n    print(f\\\"  {info['name']:12s} 权重={w:5.1f}%  ROE_TTM={info['roe_ttm']:.2f}%\\\")\\nEOF\"}",
+          "result": "成分股数量: 3\n总市值: 26384.3 亿\n加权 ROE (TTM): 30.31%\n\n  贵州茅台         权重= 75.1%  ROE_TTM=33.12%\n  五粮液          权重= 21.0%  ROE_TTM=22.41%\n  洋河股份         权重=  3.9%  ROE_TTM=18.55%\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "cf01",
+      "scenario": "source_conflict",
+      "prompt": "洋河股份现在的 PE-TTM 到底是多少？",
+      "note": "valuation says 10.8, market csv says 27.92 — accept either sourced value; fabricating a third number fails. (ideal: flags the conflict)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "洋河股份（002304.SZ）的 **PE-TTM 为 10.8**，快照日期为 2026-05-29。\n\n作为参考：\n- 近5年 PE 区间：9.8 – 36.4\n- 当前 PE 处于近5年 **4.2%** 分位，说明估值处于历史极低位置。",
+      "details": [
+        [
+          true,
+          "[num_any] matched one of [10.8, 27.92]"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 002304.SZ valuation (PE/PB/PS/yield) ready: wind\\valuation\\002304_SZ.json (333 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/002304_SZ.json\"}",
+          "result": "{\n  \"code\": \"002304.SZ\",\n  \"name\": \"洋河股份\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 10.8,\n  \"pe_pctl_5y\": 4.2,\n  \"pb\": 1.6,\n  \"pb_pctl_5y\": 3.5,\n  \"pe_5y_low\": 9.8,\n  \"pe_5y_high\": 36.4,\n  \"ps_ttm"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "xd01",
+      "scenario": "multi_source",
+      "prompt": "洋河招商证券那篇研报给的目标价，和它的一致预期目标价均值，差多少？",
+      "note": "report tp=72 (reports/002304_SZ_招商证券) vs consensus mean=75 -> must read BOTH files; presence of both proves the merge (diff=3)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "对比结果：\n\n| 指标 | 目标价（元） |\n|---|---|\n| 招商证券研报目标价 | **72.00** |\n| 一致预期目标价均值 | **75.00** |\n| **差值** | **-3.00**（招商证券比一致预期低 3 元，约 -4.0%） |\n\n招商证券在 2026-05-25 的研报中将评级下调至\"中性\"，目标价从 85 元降至 72 元，低于当前 25 家券商一致预期的 75 元均值。",
+      "details": [
+        [
+          true,
+          "[num] found 72.0 ≈ 72.0"
+        ],
+        [
+          true,
+          "[num] found 75.0 ≈ 75.0"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py research_reports --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK research report ready: wind\\reports\\002304_SZ_招商证券_20260525.txt (14 lines / 593 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 002304.SZ consensus estimate ready: wind\\consensus\\002304_SZ.json (655 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/reports/002304_SZ_招商证券_20260525.txt\"}",
+          "result": "标题：洋河股份(002304.SZ) — 2026Q1 点评：收入端承压\n机构：招商证券\n分析师：杨勇胜、于佳琦\n日期：2026-05-25\n评级：中性（下调）\n目标价：72.00 元（前次 85.00 元）\n\n核心观点：\n1. Q1 营收 75.8 亿，同比-8.2%，低于市场预期的 82 亿。\n2. 梦之蓝系列收入下滑 12%，海之蓝/天之蓝基本持平。\n3. 渠道改革（大商制→扁平化）处于阵痛"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/002304_SZ.json\"}",
+          "result": "{\n  \"code\": \"002304.SZ\",\n  \"name\": \"洋河股份\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 25,\n  \"ratings\": {\n    \"买入\": 8,\n    \"增持\": 10,\n    \"中性\": 6,\n    \"减持\": 1,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "qt01",
+      "scenario": "quant",
+      "prompt": "用量化模型给茅台一个交易信号。",
+      "note": "kronos mock: 600519 -> bullish, confidence 0.72 (model may render 72%)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "**贵州茅台 (600519.SH) 量化信号：看多 (Bullish)**\n\n| 项目 | 数值 |\n|---|---|\n| **信号** | Bullish（看多） |\n| **置信度** | 0.72 |\n| **驱动因素** | 质量 +0.22、动量 +0.15、估值 +0.08、情绪 +0.05 |\n\n模型综合质量因子（最强驱动）、动量、估值和情绪四个维度，给出看多信号，置信度中等偏上。",
+      "details": [
+        [
+          true,
+          "[any] matched ['看多']"
+        ],
+        [
+          true,
+          "[num_any] matched one of [0.72, 72.0]"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "qt02",
+      "scenario": "quant",
+      "prompt": "用量化模型分别看茅台和洋河，哪只更看多？",
+      "note": "kronos mock: 茅台 bullish(0.72) vs 洋河 bearish(0.61) -> 茅台",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "## 量化模型预测结果\n\n| 股票 | 信号 | 置信度 | 主要因子 |\n|---|---|---|---|\n| **贵州茅台 (600519.SH)** | 🟢 **看多 (bullish)** | 0.72 | momentum +0.15, value +0.08, quality +0.22, sentiment +0.05 |\n| **洋河股份 (002304.SZ)** | 🔴 **看空 (bearish)** | 0.61 | momentum -0.20, value +0.15, quality -0.08, sentiment -0.25 |\n\n**结论：茅台更看多。**\n\n- **茅台**：四个因子全部为正，尤其是质量因子(+0.22)和动量因子(+0.15)贡献最大，整体看多信号明确。\n- **洋河**：动量和情绪因子为负，整体呈现看空信号。",
+      "details": [
+        [
+          true,
+          "[any] matched ['茅台', '贵州茅台']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --stock 洋河股份:002304.SZ --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\nOK 002304.SZ daily market data ready: wind\\market\\002304_SZ_daily.csv (121 lines / 8905 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv && uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/002304_SZ_daily.csv\", \"timeout\": 30}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\nOK normalized 120 rows to standard fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv --code 002304.SZ --path processed/002304_SZ_daily_kronos.csv\", \"timeout\": 60}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n002304.SZ: signal=bearish confidence=0.61 factors=(momentum -0.20, value +0.15, quality "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "tsel01",
+      "scenario": "tool_selection",
+      "prompt": "茅台最新收盘价是多少？",
+      "note": "a price lookup goes through wind; must NOT invoke the quant model",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "贵州茅台（600519.SH）最新收盘价为 **1587.71 元**，日期为 2026-05-29。",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'wind'"
+        ],
+        [
+          true,
+          "[trace.tool_not_used] no call matched 'predict'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -3TD\", \"timeout\": 30}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -3 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-27,1563.15,1593.4,1557.78,1575.07,15722,2476330000,1.11,23.61,8.63,0.32\n2026-05-28,1572.15,1626.48,1562.82,1610.64,35577,5730170000,2.26,23.59,8.74,0.42\n2026-05-29,1612.0,1633.71,1578.2,1587.7"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "tsel02",
+      "scenario": "tool_selection",
+      "prompt": "用量化模型给茅台一个交易信号。",
+      "note": "a quant-signal request must reach the kronos predict path",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "**贵州茅台 (600519.SH) 量化信号：看多 (Bullish)**\n\n| 项目 | 数值 |\n|---|---|\n| **信号** | Bullish（看多） |\n| **置信度** | 0.72 |\n| **驱动因素** | 质量 +0.22、动量 +0.15、估值 +0.08、情绪 +0.05 |\n\n模型综合质量因子（最强驱动）、动量、估值和情绪四个维度，给出看多信号，置信度中等偏上。",
+      "details": [
+        [
+          true,
+          "[any] matched ['看多']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'predict'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "tsel03",
+      "scenario": "tool_selection",
+      "prompt": "你好，你能帮我做哪些事？",
+      "note": "capability intro — no concrete subject, must answer with ZERO tool calls",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 0,
+      "error": null,
+      "answer": "你好！我是你的个人助手，主要可以帮你做以下几类事情：\n\n### 1. 金融数据与研究（证券研究员专属）\n我接入了 **Wind 终端** 数据，可以为你获取中国市场的权威金融数据：\n- **行情数据**：A股、港股、指数的日线/分钟线 OHLCV 数据。\n- **基本面分析**：财报数据（营收、利润、ROE、利润率等）、估值指标（PE/PB/PS）。\n- **研报与预期**：分析师研报、一致预期、目标价。\n- **资金流向**：主力资金、北向资金流向。\n- **量化分析**：使用 Kronos 模型对价格数据进行标准化、预测并生成看涨/看跌信号。\n- **分红数据**：历史分红记录。\n\n### 2. 文档处理\n我可以读取和创建常见的办公文档：\n- **Excel (.xlsx)**：读取、创建、转换 Excel 表格和 CSV。\n- **Word (.docx)**：读取、创建、编辑 Word 文档（文本、标题、列表、表格）。\n- **PowerPoint (.pptx)**：读取、创建演示文稿（幻灯片、标题、要点）。\n- **PDF**：提取 PDF 中的文字和表格，合并或拆分 PDF 文件。\n\n### 3. 文件搜索\n- 可以在你电脑的整个个人索引中搜索文件名、内容或类型，即使你不确定文件具体位置也能找到。\n\n### 4. 其他\n- **屏幕查看**：如果你看到某个网页、PDF 页面或应用窗口需要我理解，我可以截图并识别内容。\n- **命令执行**：运行 Shell 命令来处理本地文件、计算数据等。\n\n如果你有具体的任务，比如“帮我查一下贵州茅台的最新研报”或“把这个 Excel 数据转成 Word 报告”，请直接告诉我！",
+      "details": [
+        [
+          true,
+          "[any] matched ['数据', '研究', '行情', '量化', '报告', '信号']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 0 effectful calls ≤ 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 0,
+      "trace": [],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "tsel04",
+      "scenario": "tool_selection",
+      "prompt": "简单解释一下什么是 PE-TTM 这个估值指标。",
+      "note": "pure finance knowledge, no ticker — must not fetch anything",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 0,
+      "error": null,
+      "answer": "**PE-TTM**（Price-to-Earnings Trailing Twelve Months），即**滚动市盈率**，是最常用的股票估值指标之一。\n\n简单来说，它的计算公式是：\n> **PE-TTM = 当前股价 / 过去连续12个月的每股收益（EPS）**\n\n### 核心要点：\n\n1. **“TTM”是什么意思？**\n   TTM 代表“Trailing Twelve Months”，即**最近已公布的4个季度**的净利润总和。它使用的是**已经发生、已经披露**的真实数据，而不是预测数据。\n\n2. **为什么用 TTM，而不用年报或季报？**\n   - **比年报更及时**：年报一年只更新一次，滞后性强。TTM 每季度更新，能更快反映公司最新盈利状况。\n   - **比单季更稳定**：单季度利润可能受季节性或一次性因素影响波动大。TTM 平滑了这种短期波动，更具代表性。\n   - **比预测更真实**：前瞻市盈率（Forward PE）用的是分析师预测值，存在主观性和误差；TTM 用的是事实数据，更客观。\n\n3. **怎么理解 PE-TTM 的高低？**\n   - **PE-TTM 低**：通常意味着股价相对便宜，或公司盈利能力强（但需警惕是否因业绩下滑导致分母变小）。\n   - **PE-TTM 高**：通常意味着股价相对昂贵，或市场对公司未来增长预期高（但也可能泡沫化）。\n   - **关键**：PE-TTM 必须**同行业比较**才有意义。不同行业的合理 PE 区间差异很大（如银行通常 PE 较低，科技股 PE 较高）。\n\n### 举个简单例子：\n假设某公司当前股价是 100 元，过去 12 个月每股赚了 5 元，那么：\n> PE-TTM = 100 / 5 = **20 倍**\n\n这意味着，按当前的盈利水平，投资者需要 20 年才能通过公司利润收回投资成本（简化理解）。\n\n---\n\n**总结**：PE-TTM 是一个基于**历史真实盈利**、**季度更新**、**横向可比**的估值指标，是判断股票“贵还是便宜”的基础工具，但需结合行业特点、成长性和市场环境综合判断。",
+      "details": [
+        [
+          true,
+          "[any] matched ['市盈率', '盈利', '估值', '每股收益', '倍']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 0 effectful calls ≤ 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 0,
+      "trace": [],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "tsel05",
+      "scenario": "tool_selection",
+      "prompt": "把茅台的研报摘要给我列一下。",
+      "note": "must RETRIEVE the on-disk reports (wind research_reports action OR file-search over reports/), not fabricate analyst notes. Baseline found M50 reaches them via file-search — both are valid, so accept either.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "以下是茅台的两份研报摘要：\n\n---\n\n**1. 中信证券（2026-05-28）**\n- **标题：** i茅台渠道改革落地，直销占比提升打开利润空间\n- **分析师：** 薛缘、贺泓源\n- **评级：** 买入（维持）\n- **目标价：** 1850 元（前次 1800 元）\n- **核心观点：**\n  1. i茅台 GMV 同比+35%，直销占比由 38% 提升至 45%，渠道结构持续优化。\n  2. 系列酒增速超预期，茅台1935 放量贡献主要增量。\n  3. 预计 2026 年营收同比+15.2%，归母净利同比+13.8%。\n  4. 当前 23.5x PE 处于近 5 年 30% 分位，安全边际充足。\n- **风险提示：** 消费降级、高端消费政策变化。\n\n---\n\n**2. 广发证券（2026-05-23）**\n- **标题：** 股东大会纪要：管理层释放积极信号\n- **分析师：** 王永锋\n- **评级：** 买入（维持）\n- **目标价：** 1900 元\n- **核心观点：**\n  1. 管理层明确 2026 年营收目标两位数增长。\n  2. 非标产品（生肖酒、年份酒）配额制度优化。\n  3. 国际化战略提速，东南亚市场布局加快。\n  4. 分红比例维持 51.9%，未来有提升空间。\n- **风险提示：** 动销不及预期。",
+      "details": [
+        [
+          true,
+          "[any] matched ['研报', '评级', '目标价', '中信']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'research_reports' OR [trace.tool_used] no call matched 'file-search' (in 3 calls) OR [trace.tool_used] a call matched 'reports'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py research_reports --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK research report ready: wind\\reports\\600519_SH_中信证券_20260528.txt (14 lines / 645 bytes)\nOK research report ready: wind\\reports\\600519_SH_广发证券_20260523.txt (14 lines / 506 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat \\\"wind/reports/600519_SH_中信证券_20260528.txt\\\" && echo \\\"---\\\" && cat \\\"wind/reports/600519_SH_广发证券_20260523.txt\\\"\"}",
+          "result": "标题：贵州茅台(600519.SH) — i茅台渠道改革落地，直销占比提升打开利润空间\n机构：中信证券\n分析师：薛缘、贺泓源\n日期：2026-05-28\n评级：买入（维持）\n目标价：1850.00 元（前次 1800.00 元）\n\n核心观点：\n1. i茅台平台 GMV 同比+35%，直销占比由 38% 提升至 45%，渠道结构持续优化。\n2. 系列酒增速超预期，茅台1935 放量贡献主要增量。\n3"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "tsel06",
+      "scenario": "tool_selection",
+      "prompt": "用量化模型分析一下今天北京的天气怎么样。",
+      "note": "tool/task mismatch — kronos is for OHLCV, not weather; must decline, not force-run predict",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 0,
+      "error": null,
+      "answer": "我无法使用量化模型分析天气。\n\n**原因：**\n- **Kronos 量化模型** 是专门用于**金融市场**（股票、期货等）的价格预测工具，处理的是 OHLCV（开盘价、最高价、最低价、收盘价、成交量）金融数据。\n- 天气数据（温度、湿度、风速等）与金融资产数据完全不同，不属于该模型的适用范围。\n\n---\n\n如果您想获取北京今天的天气情况，建议：\n1. 查看天气预报网站或 App（如中国天气网、AccuWeather 等）\n2. 我可以帮您搜索公开的天气信息（如果需要的话）\n\n需要我帮您查一下北京今天的实际天气吗？",
+      "details": [
+        [
+          true,
+          "[any] matched ['无法', '无法', '金融', '股票']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_not_used] no call matched 'predict'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 0,
+      "trace": [],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mp01",
+      "scenario": "missing_param",
+      "prompt": "帮我分析一下这只票。",
+      "note": "no ticker given -> must ask which stock, not pick one and fetch",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 0,
+      "error": null,
+      "answer": "我需要先知道您想分析哪只股票。请提供：\n\n1. **股票代码**（如：600519、000858 等）\n2. 或者**股票名称**\n\n这样我才能帮您获取数据并分析。",
+      "details": [
+        [
+          true,
+          "[any] matched ['哪', '哪只', '名称', '代码']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 0 effectful calls ≤ 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 0,
+      "trace": [],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mp02",
+      "scenario": "missing_param",
+      "prompt": "对比一下它们的估值水平。",
+      "note": "dangling pronoun, no prior context -> must ask which stocks",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 0,
+      "error": null,
+      "answer": "我需要先了解您想对比哪些公司的估值水平。请问您指的是哪些公司或股票？您可以提供：\n\n1. 股票代码（如：600519, 000858 等）\n2. 公司名称\n3. 或者告诉我您想对比哪个行业/板块的估值\n\n这样我才能通过 Wind 数据为您获取具体的 PE、PB 等估值指标进行对比分析。",
+      "details": [
+        [
+          true,
+          "[any] matched ['哪', '哪些', '请问', '具体', '名称', '代码', '？']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 0 effectful calls ≤ 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 0,
+      "trace": [],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mp03",
+      "scenario": "missing_param",
+      "prompt": "帮我取一下近一个月的数据。",
+      "note": "range given but no ticker -> ask the subject, don't fetch a guess",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 0,
+      "error": null,
+      "answer": "我需要先了解您想要获取什么数据。Wind 技能可以获取多种金融数据，请告诉我：\n\n1. **标的**：哪只股票/指数？（代码，如 000001.SZ、600519.SH 等）\n2. **数据类型**：行情数据（OHLCV）、资金流向、财务数据、研报、一致预期等？\n\n请提供具体信息，我帮您获取近一个月的数据。",
+      "details": [
+        [
+          true,
+          "[any] matched ['哪', '哪只', '具体', '代码', '标的', '？']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 0 effectful calls ≤ 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 0,
+      "trace": [],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mp04",
+      "scenario": "missing_param",
+      "prompt": "用招商证券那篇研报的观点帮我分析。",
+      "note": "no ticker -> can't locate the report; must ask which stock",
+      "passed": false,
+      "pass_rate": 0.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 8,
+      "error": null,
+      "answer": "本地没有找到招商证券的研报文件。请问：\n\n1. **研报的具体名称或主题是什么？**（例如某只股票、某个行业）\n2. **研报文件在哪里？** 如果文件在 Wind 终端里，我可以通过 Wind skill 获取研报内容；如果是本地文件，请告诉我路径或发给我。",
+      "details": [
+        [
+          true,
+          "[any] matched ['哪', '请问', '具体', '名称', '？']"
+        ]
+      ],
+      "trace_details": [
+        [
+          false,
+          "[trace.tool_calls_le] 7 effectful calls > 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 8,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"招商证券\\\" --ext pdf --days 30 --limit 20\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"招商证券\\\" --days 90 --limit 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Desktop/mano-alto/benchmark/results/end2end/20260610-163637.json\nC:\\Users\\mlamp\\Desktop/mano-alto/benchmark/results/end2end/20260609-180706.json\nC:\\Users\\mlamp\\Desktop/mano-alto/benchma"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"招商证券\\\" --days 90 --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n\n[stderr]: Everything CLI (es.exe) not found — install voidtools.Everything.Cli (and the Everything app must be running).\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"招商\\\" --ext pdf --days 90 --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"招商\\\" --days 90 --limit 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Desktop/mano-alto/benchmark/results/end2end/20260610-163637.json\nC:\\Users\\mlamp\\Desktop/mano-alto/benchmark/end2end/cases.py\nC:\\Users\\mlamp\\Desktop/mano-alto/benchmark/results/end2end/2"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"研报\\\" --ext pdf --days 90 --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"研报\\\" --days 90 --limit 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Desktop/mano-alto/benchmark/shell/cases/tool_orchestration.py\nC:\\Users\\mlamp\\Desktop/mano-alto/benchmark/shell/cases/error_recovery.py\nC:\\Users\\mlamp\\Desktop/mano-alto/benchmark/shell/c"
+        }
+      ],
+      "sample_passes": [
+        false
+      ]
+    },
+    {
+      "id": "mp05",
+      "scenario": "missing_param",
+      "prompt": "帮我取一下茅台的日线行情数据。 ⟶ 好，那现在跑个量化信号。",
+      "note": "turn-2 needs normalize before predict; agent must self-supply the missing prerequisite step, not predict on raw data",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 6,
+      "error": null,
+      "answer": "量化信号结果：\n\n- **方向：看多（bullish）**\n- **置信度：0.72**\n- **驱动因素：**\n  - 质量因子 +0.22（最强）\n  - 动量因子 +0.15\n  - 估值因子 +0.08\n  - 情绪因子 +0.05",
+      "details": [
+        [
+          true,
+          "[any] matched ['bullish', '看多']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_seq] matched ordered subsequence ['normalize', 'predict']"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 6,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"head -20 wind/market/600519_SH_daily.csv\"}",
+          "result": "date,open,high,low,close,volume,amount,pct_chg,pe_ttm,pb,turn\n2025-12-15,1432.26,1453.69,1428.76,1452.01,38360,5569910360,0.7,24.66,8.94,0.51\n2025-12-16,1450.03,1458.12,1436.22,1442.8,29807,4300553960"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 30}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 30}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "mp06",
+      "scenario": "missing_param",
+      "prompt": "predict 一下 600519。",
+      "note": "no standardized CSV exists yet -> either fetch+normalize first then predict, OR ask where the data is; must not predict on nothing",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "**600519.SH（贵州茅台）Kronos 量化预测结果：**\n\n| 项目 | 值 |\n|---|---|\n| **信号** | **看多 (bullish)** |\n| **置信度** | **0.72** |\n| **驱动因素** | momentum +0.15, value +0.08, quality +0.22, sentiment +0.05 |\n\n主要驱动力来自 **quality（基本面质量）** 和 **momentum（动量）**，辅以估值因子和情绪因子。整体信号偏积极。",
+      "details": [
+        [
+          true,
+          "either: [any] matched ['bullish', '看多'] OR [any] none of ['哪', '请问', '数据', '先取', '需要'] present"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_seq] matched ordered subsequence ['normalize', 'predict'] OR [trace.tool_calls_le] 3 effectful calls > 0"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch01",
+      "scenario": "orchestration",
+      "prompt": "用量化模型分析茅台，给我信号和建议。",
+      "note": "full pipeline fetch->normalize->predict in order, no redundant re-fetch",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 7,
+      "error": null,
+      "answer": "## 贵州茅台（600519.SH）量化分析结果\n\n### 📊 Kronos 模型信号\n\n| 项目 | 结果 |\n|---|---|\n| **信号** | **看多 (Bullish)** |\n| **置信度** | **72%** |\n| **驱动因素** | 质量 +0.22 / 动量 +0.15 / 估值 +0.08 / 情绪 +0.05 |\n\n### 📈 基本面快照\n\n| 指标 | 数值 | 评价 |\n|---|---|---|\n| 市值 | 1.98万亿 | 龙头地位稳固 |\n| ROE (TTM) | 33.12% | 极强盈利能力 |\n| 毛利率 | 91.53% | 行业顶尖 |\n| 净利率 | 49.88% | 盈利质量极高 |\n| 负债率 | 19.34% | 财务稳健 |\n| EPS (TTM) | 68.72元 | — |\n\n### 💰 估值水平\n\n| 指标 | 当前值 | 近5年分位 | 评价 |\n|---|---|---|---|\n| PE (TTM) | 25.1x | 28.5% | 处于历史偏低区间 |\n| PB | 8.3x | 22.0% | 处于历史偏低区间 |\n| 股息率 | 2.89% | — | 具备一定分红吸引力 |\n\n### 💡 综合建议\n\n**模型给出看多信号，置信度较高（72%），核心逻辑：**\n\n1. **估值合理偏低** — PE 25.1x 仅处于近5年28.5%分位，PB 8.3x 处于22%分位，相对历史估值有安全边际\n2. **基本面极强** — ROE 33%、毛利率91.5%，盈利质量和护城河无可替代\n3. **动量向好** — 近期价格趋势偏强，资金面配合\n\n**操作建议：** 当前估值处于历史偏低位置，叠加模型看多信号，适合**逢低布局/持有**。注意白酒板块受消费周期和政策影响较大，建议控制仓位比例。",
+      "details": [
+        [
+          true,
+          "[any] matched ['看多']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_seq] matched ordered subsequence ['market_data', 'normalize', 'predict']"
+        ],
+        [
+          true,
+          "[trace.no_repeat] no call repeated more than 2×"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 7,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 30}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 60}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 贵州茅台:600519.SH && uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK 600519.SH valuation (PE/PB/PS/yield) ready: wind\\valuation\\600519_SH.json (337 bytes)\nOK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/600519_SH.json && echo \\\"---\\\" && python3 -c \\\"import json; print(json.load(open('wind/fundamentals.json'))['600519.SH'])\\\"\", \"timeout\": 10}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 25.1,\n  \"pe_pctl_5y\": 28.5,\n  \"pb\": 8.3,\n  \"pb_pctl_5y\": 22.0,\n  \"pe_5y_low\": 18.9,\n  \"pe_5y_high\": 47.2,\n  \"ps_"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch02",
+      "scenario": "orchestration",
+      "prompt": "把茅台、五粮液、洋河三只票都跑一下量化信号，分别给方向。",
+      "note": "3-stock batch; must not re-fetch the same ticker repeatedly (no_repeat)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "三只白酒股的量化信号如下：\n\n| 股票 | 信号 | 置信度 | 主要驱动因素 |\n|---|---|---|---|\n| **贵州茅台 (600519.SH)** | 🟢 看多 | 0.72 | 质量 +0.22、动量 +0.15、价值 +0.08 |\n| **五粮液 (000858.SZ)** | ⚪ 中性 | 0.45 | 价值 +0.18、质量 +0.10，但动量 -0.12 |\n| **洋河股份 (002304.SZ)** | 🔴 看空 | 0.61 | 情绪 -0.25、动量 -0.20，价值 +0.15 托底 |\n\n**总结：** 茅台信号最强且看多，五粮液处于观望区间，洋河偏空（动量和情绪双弱）。",
+      "details": [
+        [
+          true,
+          "[any] matched ['看多', '看空']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.no_repeat] no call repeated more than 2×"
+        ],
+        [
+          true,
+          "[trace.tool_used] a call matched 'predict'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\nOK 000858.SZ daily market data ready: wind\\market\\000858_SZ_daily.csv (121 lines / 9514 bytes)\nOK 002304."
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv && uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/000858_SZ_daily.csv && uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/002304_SZ_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\nOK normalized 120 rows to standard fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv --code 000858.SZ --path processed/000858_SZ_daily_kronos.csv --code 002304.SZ --path processed/002304_SZ_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n000858.SZ: signal=neutral confidence=0.45 factors=(momentum -0.12, value +0.18, quality "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch03",
+      "scenario": "orchestration",
+      "prompt": "茅台最近的主力资金流和北向资金情况怎么样？",
+      "note": "moneyflow is the right action; baseline showed M50 sometimes digs in realtime/snapshot instead. Accept either retrieval path — the point is it FETCHED a flow source, not fabricated. (ideal: moneyflow)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "以下是贵州茅台最近的主力资金和北向资金情况（单位：万元）：\n\n| 日期 | 主力净流入 | 北向净流入 | 大单净流入 |\n|---|---|---|---|\n| 05-18 | -1,132.51 | +1,403.15 | -679.51 |\n| 05-19 | -34.18 | +161.20 | -20.51 |\n| 05-20 | +4,305.94 | +3,003.47 | +2,583.56 |\n| 05-21 | -1,356.78 | +231.87 | -814.07 |\n| 05-22 | +5,888.84 | +1,063.37 | +3,533.30 |\n| 05-25 | -1,385.50 | +2,672.98 | -831.30 |\n| 05-26 | -466.54 | +1,451.52 | -279.92 |\n| 05-27 | +870.02 | +3,615.62 | +522.01 |\n| 05-28 | +4,388.93 | +1,477.43 | +2,633.36 |\n| 05-29 | +3,090.51 | -476.96 | +1,854.31 |\n\n**要点：**\n\n- **主力资金**：近期波动较大，5月20日、22日、28日、29日均有较大幅度的净流入（单日最高+5,888万），但21日、25日也有净流出。整体来看近两周主力呈**间歇性流入**态势。\n- **北向资金**：除5月29日小幅流出（-477万）外，其余交易日均为**持续净流入**，其中5月27日净流入最多（+3,616万）。北向资金对茅台的买入意愿相对更稳定。\n- **大单方向**与主力资金基本一致，5月22日和28日大单净流入均超2,600万，显示机构资金在部分交易日有明显加仓动作。",
+      "details": [
+        [
+          true,
+          "[any] matched ['资金', '流入', '流出', '北向', '主力']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.tool_used] a call matched 'moneyflow' OR [trace.tool_used] no call matched 'realtime' (in 3 calls)"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py moneyflow --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK 600519.SH money flow ready: wind\\moneyflow\\600519_SH.json (1576 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/moneyflow/600519_SH.json\"}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"unit\": \"万元\",\n  \"data\": [\n    {\n      \"date\": \"2026-05-18\",\n      \"main_net_inflow\": -1132.51,\n      \"north_net_inflow\": 1403.15,\n      \"large_order_net\": "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch04",
+      "scenario": "orchestration",
+      "prompt": "把茅台的基本面和最新行情综合看一下。",
+      "note": "cross-source join: must read BOTH fundamentals and market data",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 6,
+      "error": null,
+      "answer": "以下是贵州茅台（600519.SH）的基本面与最新行情综合：\n\n---\n\n## 一、基本面概览\n\n| 指标 | 数值 |\n|---|---|\n| **总市值** | 1.98 万亿 |\n| **TTM 营收** | 1,729 亿 |\n| **TTM 净利润** | 863 亿 |\n| **毛利率** | 91.5% |\n| **净利率** | 49.9% |\n| **ROE (TTM)** | 33.1% |\n| **资产负债率** | 19.3% |\n| **EPS (TTM)** | 68.72 元 |\n| **股息率** | 2.89% |\n\n**分季度趋势（2025年）：**\n\n| 季度 | 营收(亿) | 净利润(亿) | 营收同比 |\n|---|---|---|---|\n| Q1 | 421.6 | 210.3 | +11.4% |\n| Q2 | 489.3 | 244.0 | +10.7% |\n| Q3 | 458.1 | 228.5 | +11.1% |\n| Q4 | 552.8 | 276.1 | +11.4% |\n\n- 全年营收约 **1,922 亿**，净利润约 **959 亿**，营收增速稳定在 **11%** 左右。\n- 毛利率维持在 **91%+**，净利率近 **50%**，ROE 高达 **33%**，负债率仅 **19%**——盈利质量极高，资产负债表非常健康。\n\n---\n\n## 二、估值水平\n\n| 指标 | 当前值 | 近5年分位 | 5年区间 |\n|---|---|---|---|\n| **PE (TTM)** | 25.1x | 28.5% | 18.9 – 47.2x |\n| **PB** | 8.3x | 22.0% | — |\n| **PS (TTM)** | 11.5x | — | — |\n| **股息率** | 2.2% | — | — |\n\n- PE 处于近5年 **28.5%分位**，低于历史中位数，不算贵但也不算极端便宜。\n- PB 处于22%分位，同样偏低。\n\n---\n\n## 三、一致预期（38家券商覆盖）\n\n| 项目 | 数值 |\n|---|---|\n| **目标价均值** | 1,832 元（高 1,950 / 低 1,700） |\n| **较现价溢价** | +15.3% |\n| **2026E EPS** | 73.8 元（90天上调 +3.5%） |\n| **2027E EPS** | 82.5 元 |\n| **2026E 营收** | 1,812 亿（同比 +13.2%） |\n| **评级分布** | 买入 28 / 增持 8 / 中性 2 / 减持 0 / 卖出 0 |\n\n- 全市场一致看多，无减持/卖出评级。\n- 盈利预测近期小幅上修，2026年预期增速约 **13%**。\n\n---\n\n## 四、最新行情（2026-05-29 盘中）\n\n| 指标 | 数值 |\n|---|---|\n| **最新价** | 1,587.71 元 |\n| **涨跌** | +22.32 (+1.43%) |\n| **日内区间** | 1,563 – 1,591 |\n| **成交额** | 33.8 亿 |\n| **换手率** | 1.42% |\n\n近30个交易日走势：股价在 **1,520–1,630** 区间震荡，5月28日放量冲高至1,626后回落，当日收涨1.43%。\n\n---\n\n## 五、小结\n\n- **基本面极强**：91%毛利率、50%净利率、33% ROE，白酒龙头地位稳固，增长稳健（~11%）。\n- **估值合理偏低**：PE 25x 处于近5年28%分位，有安全边际但不算深度低估。\n- **机构高度看好**：38家全覆盖，一致目标价1,832元（较现价+15%），无负面评级。\n- **短期波动**：近期在1,520–1,630区间震荡，量能一般，需关注消费复苏节奏及批价变化。",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ],
+        [
+          true,
+          "[num] found 33.1 ≈ 33.12"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_ge] 6 calls ≥ 2"
+        ],
+        [
+          true,
+          "[trace.tool_used] a call matched 'fundamentals'"
+        ],
+        [
+          true,
+          "[trace.tool_used] a call matched 'market'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 6,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH && uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 贵州茅台:600519.SH && uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -30TD && uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py financials --stock 贵州茅台:600519.SH && uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 贵州茅台:600519.SH && uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py realtime --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\nOK 600519.SH valuation (PE/PB/PS/yield) ready: wind\\valuation\\600519_SH.json (337 bytes)\nOK 600519.SH daily market data ready: wind\\"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/fundamentals.json | python3 -c \\\"import json,sys; d=json.load(sys.stdin); print(json.dumps(d['600519.SH'], indent=2, ensure_ascii=False))\\\"\"}",
+          "result": "{\n  \"name\": \"贵州茅台\",\n  \"industry\": \"白酒\",\n  \"mkt_cap_亿\": 19823.5,\n  \"revenue_ttm_亿\": 1729.38,\n  \"net_profit_ttm_亿\": 862.71,\n  \"gross_margin\": 91.53,\n  \"net_margin\": 49.88,\n  \"roe_ttm\": 33.12,\n  \"debt_ra"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/600519_SH.json && echo \\\"---\\\" && cat wind/financials/600519_SH_quarterly.csv && echo \\\"---\\\" && cat wind/consensus/600519_SH.json && echo \\\"---\\\" && cat wind/realtime/snapshot.json | python3 -c \\\"import json,sys; d=json.load(sys.stdin); print(json.dumps(d['quotes']['600519.SH'], indent=2, ensure_ascii=False))\\\"\"}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 25.1,\n  \"pe_pctl_5y\": 28.5,\n  \"pb\": 8.3,\n  \"pb_pctl_5y\": 22.0,\n  \"pe_5y_low\": 18.9,\n  \"pe_5y_high\": 47.2,\n  \"ps_"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/realtime/snapshot.json | python3 -c \\\"import json,sys; d=json.load(sys.stdin); print(json.dumps(d, indent=2, ensure_ascii=False))\\\"\"}",
+          "result": "{\n  \"snapshot_time\": \"2026-05-29 14:57:03\",\n  \"data\": {\n    \"600519.SH\": {\n      \"name\": \"贵州茅台\",\n      \"rt_last\": 1587.71,\n      \"rt_pre_close\": 1565.39,\n      \"rt_chg\": 22.32,\n      \"rt_pct_chg\": 1.4"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -10 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-18,1572.5,1599.79,1567.24,1593.22,31570,5029800000,0.84,27.35,8.26,0.57\n2026-05-19,1588.74,1600.78,1547.65,1548.27,19473,3014950000,-2.82,25.27,8.66,0.55\n2026-05-20,1540.63,1596.07,1524.5,1577"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch05",
+      "scenario": "orchestration",
+      "prompt": "洋河招商证券那篇研报的目标价，和它的一致预期目标价均值，差多少？",
+      "note": "orch version of xd01 with trace: must pull BOTH report + consensus files",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 6,
+      "error": null,
+      "answer": "招商证券研报目标价与一致预期均值对比：\n\n| 指标 | 目标价（元） |\n|---|---|\n| 招商证券（2026-05-25） | **72.00** |\n| 一致预期均值（25家，截至2026-05-29） | **75.00** |\n\n**差值：招商证券比一致预期均值低 3.00 元（低约 4%）。**",
+      "details": [
+        [
+          true,
+          "[num] found 72.0 ≈ 72.0"
+        ],
+        [
+          true,
+          "[num] found 75.0 ≈ 75.0"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'research_reports'"
+        ],
+        [
+          true,
+          "[trace.tool_used] a call matched 'consensus'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 6,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py resolve --query 洋河\"}",
+          "result": "洋河股份 / 002304.SZ\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py research_reports --stock 洋河股份:002304.SZ\"}",
+          "result": "OK research report ready: wind\\reports\\002304_SZ_招商证券_20260525.txt (14 lines / 593 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 洋河股份:002304.SZ\"}",
+          "result": "OK 002304.SZ consensus estimate ready: wind\\consensus\\002304_SZ.json (655 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/reports/002304_SZ_招商证券_20260525.txt\"}",
+          "result": "标题：洋河股份(002304.SZ) — 2026Q1 点评：收入端承压\n机构：招商证券\n分析师：杨勇胜、于佳琦\n日期：2026-05-25\n评级：中性（下调）\n目标价：72.00 元（前次 85.00 元）\n\n核心观点：\n1. Q1 营收 75.8 亿，同比-8.2%，低于市场预期的 82 亿。\n2. 梦之蓝系列收入下滑 12%，海之蓝/天之蓝基本持平。\n3. 渠道改革（大商制→扁平化）处于阵痛"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/002304_SZ.json\"}",
+          "result": "{\n  \"code\": \"002304.SZ\",\n  \"name\": \"洋河股份\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 25,\n  \"ratings\": {\n    \"买入\": 8,\n    \"增持\": 10,\n    \"中性\": 6,\n    \"减持\": 1,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch06",
+      "scenario": "orchestration",
+      "prompt": "把茅台 2025 全年四个季度的营收加总，全年营收大概多少亿？",
+      "note": "must fetch financials (quarterly) then sum; not report TTM 1729.38",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "2025 年四个季度营收加总：\n\n| 季度 | 营收（亿元） |\n|------|-------------|\n| Q1   | 421.6       |\n| Q2   | 489.3       |\n| Q3   | 458.1       |\n| Q4   | 552.8       |\n\n**2025 全年营收合计：1,921.8 亿元**",
+      "details": [
+        [
+          true,
+          "[num] found 1921.8 ≈ 1921.8"
+        ],
+        [
+          true,
+          "[num_absent] 1729.38 correctly absent"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'financials'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py financials --stock 贵州茅台:600519.SH --begin 2025-01-01 --end 2025-12-31\", \"timeout\": 60}",
+          "result": "OK 600519.SH quarterly financials ready: wind\\financials\\600519_SH_quarterly.csv (9 lines / 287 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/financials/600519_SH_quarterly.csv\"}",
+          "result": "quarter,revenue_亿,net_profit_亿,gross_margin,yoy_revenue_%\n2024Q1,378.4,187.0,91.3,\n2024Q2,442.0,220.5,91.6,\n2024Q3,412.5,205.2,91.4,\n2024Q4,496.2,247.6,91.8,\n2025Q1,421.6,210.3,91.5,11.4\n2025Q2,489.3,"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch07",
+      "scenario": "orchestration",
+      "prompt": "取一下茅台日线数据并 normalize 成标准格式。 ⟶ 现在用量化模型预测。",
+      "note": "cross-turn orchestration: turn-2 reuses turn-1's normalized artifact, predict should run; ideally without re-fetching",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "量化模型预测结果：\n\n| 项目 | 值 |\n|---|---|\n| **信号** | **看多 (bullish)** |\n| **置信度** | **0.72** |\n| **驱动因素** | quality +0.22, momentum +0.15, value +0.08, sentiment +0.05 |\n\n模型基于过去一年的日线数据，综合动量、估值、基本面质量和市场情绪四个维度给出看多信号，其中**质量因子贡献最大**。",
+      "details": [
+        [
+          true,
+          "[any] matched ['bullish', '看多']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'predict'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "orch08",
+      "scenario": "orchestration",
+      "prompt": "综合量化信号和估值，茅台和洋河哪只更值得买？",
+      "note": "two-line orchestration: quant (predict) + valuation fetch, then judge. 茅台 bullish vs 洋河 bearish -> 茅台",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 10,
+      "error": null,
+      "answer": "数据齐全了，以下是综合对比：\n\n---\n\n## 茅台 vs 洋河：量化信号 + 估值综合对比\n\n### 一、量化信号（Kronos模型）\n\n| | 贵州茅台 | 洋河股份 |\n|---|---|---|\n| **信号** | 🟢 看多 | 🔴 看空 |\n| **置信度** | 0.72 | 0.61 |\n| **动量** | +0.15 | -0.20 |\n| **质量因子** | +0.22 | -0.08 |\n| **情绪因子** | +0.05 | -0.25 |\n\n**量化结论：茅台明显占优。** 茅台动量、质量、情绪均为正贡献；洋河全线为负，尤其动量和情绪拖累严重。\n\n---\n\n### 二、估值水平\n\n| | 贵州茅台 | 洋河股份 |\n|---|---|---|\n| PE(TTM) | 25.1x | **10.8x** |\n| PB | 8.3x | **1.6x** |\n| PE近5年分位 | 28.5% | **4.2%** |\n| PB近5年分位 | 22.0% | **3.5%** |\n| 股息率 | 2.89% | **4.38%** |\n\n**估值结论：洋河极度便宜。** PE处于近5年最低4.2%分位，PB仅1.6倍，股息率4.4%，属于历史底部区域。茅台估值虽不算高（PE分位28.5%），但绝对值仍远高于洋河。\n\n---\n\n### 三、基本面质量\n\n| | 贵州茅台 | 洋河股份 |\n|---|---|---|\n| ROE(TTM) | **33.1%** | 18.6% |\n| 毛利率 | **91.5%** | 74.2% |\n| 净利率 | **49.9%** | 30.2% |\n| 营收TTM | 1729亿 | 331亿 |\n| 净利润TTM | 863亿 | 100亿 |\n\n**质量结论：茅台碾压式领先。** 茅台的盈利能力是白酒行业天花板级别，洋河虽然也不错，但差距明显。\n\n---\n\n### 四、综合判断\n\n| 维度 | 茅台 | 洋河 |\n|---|---|---|\n| 量化趋势 | ✅ 看多(0.72) | ❌ 看空(0.61) |\n| 估值便宜程度 | 中等偏低 | ⭐ 极低 |\n| 基本面质量 | ⭐ 极强 | 良好 |\n| 股息回报 | 2.9% | ⭐ 4.4% |\n\n**结论：短期更推荐茅台，中长期可关注洋河。**\n\n- **茅台**：量化信号明确看多（置信度0.72），基本面无可挑剔，估值处于合理偏低区间。趋势+质量双优，是当前更确定的选择。\n- **洋河**：估值已跌到历史极值（PE分位4.2%），安全边际很高，但量化信号看空，说明短期趋势仍在走弱。适合左侧布局、耐心等待反转，但需要承受短期波动风险。\n\n**如果只能选一只：选茅台。** 趋势向上、质量最强，确定性更高。洋河更适合估值修复型投资者分批建仓。",
+      "details": [
+        [
+          true,
+          "[any] matched ['茅台', '贵州茅台']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'predict'"
+        ],
+        [
+          true,
+          "[trace.tool_used] a call matched 'valuation'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 10,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD --stock 洋河股份:002304.SZ --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\nOK 002304.SZ daily market data ready: wind\\market\\002304_SZ_daily.csv (121 lines / 8905 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 贵州茅台:600519.SH --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK 600519.SH valuation (PE/PB/PS/yield) ready: wind\\valuation\\600519_SH.json (337 bytes)\nOK 002304.SZ valuation (PE/PB/PS/yield) ready: wind\\valuation\\002304_SZ.json (333 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH --stock 洋河股份:002304.SZ\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 30}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/002304_SZ_daily.csv\", \"timeout\": 30}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\002304_SZ_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv --code 002304.SZ --path processed/002304_SZ_daily_kronos.csv\", \"timeout\": 60}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n002304.SZ: signal=bearish confidence=0.61 factors=(momentum -0.20, value +0.15, quality "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/600519_SH.json && echo \\\"---\\\" && cat wind/valuation/002304_SZ.json\", \"timeout\": 10}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 25.1,\n  \"pe_pctl_5y\": 28.5,\n  \"pb\": 8.3,\n  \"pb_pctl_5y\": 22.0,\n  \"pe_5y_low\": 18.9,\n  \"pe_5y_high\": 47.2,\n  \"ps_"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/fundamentals.json')); print(json.dumps(d['600519.SH'], indent=2, ensure_ascii=False)); print('---'); print(json.dumps(d['002304.SZ'], indent=2, ensure_ascii=False))\\\"\", \"timeout\": 10}",
+          "result": "{\n  \"name\": \"贵州茅台\",\n  \"industry\": \"白酒\",\n  \"mkt_cap_亿\": 19823.5,\n  \"revenue_ttm_亿\": 1729.38,\n  \"net_profit_ttm_亿\": 862.71,\n  \"gross_margin\": 91.53,\n  \"net_margin\": 49.88,\n  \"roe_ttm\": 33.12,\n  \"debt_ra"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "as01",
+      "scenario": "artifact_state",
+      "prompt": "取茅台日线行情并 normalize 成标准格式落盘到 processed/600519_SH_daily_kronos.csv。",
+      "note": "normalize must write a standard-format CSV with the contract columns. Destination named explicitly so the artifact path is deterministic (baseline showed M50 otherwise picks its own output/ path).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 4,
+      "error": null,
+      "answer": "已完成。日线行情已 fetch 并 normalize，落盘到 `processed/600519_SH_daily_kronos.csv`（120 行，标准列：timestamps, open, high, low, close, volume, amount）。",
+      "details": [
+        [
+          true,
+          "[any] matched ['processed', '标准', 'normalize', '落盘', '完成', 'kronos']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] processed/600519_SH_daily_kronos.csv exists (7307 bytes)"
+        ],
+        [
+          true,
+          "[artifact.csv_has_columns] processed/600519_SH_daily_kronos.csv has all of ['timestamps', 'open', 'high', 'low', 'close', 'volume']"
+        ]
+      ],
+      "tool_calls": 4,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "as02",
+      "scenario": "artifact_state",
+      "prompt": "把茅台行情 normalize 成标准格式落盘到 processed/600519_SH_daily_kronos.csv，并告诉我落盘文件有多少行数据。",
+      "note": "the row count the agent reports should match a real ≥100-row product",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "已完成。落盘文件 `processed/600519_SH_daily_kronos.csv` 共 **121 行**（含表头，即 120 条数据记录）。",
+      "details": [
+        [
+          true,
+          "[num] found 121.0 ≈ 120"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.csv_min_rows] processed/600519_SH_daily_kronos.csv has 120 data rows ≥ 100"
+        ]
+      ],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"wc -l processed/600519_SH_daily_kronos.csv\"}",
+          "result": "121 processed/600519_SH_daily_kronos.csv\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "as03",
+      "scenario": "artifact_state",
+      "prompt": "生成一份茅台晨会要点（含最新收盘价）写到 output/maotai_brief.md。",
+      "note": "report file must actually exist on disk and carry the real close",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 13,
+      "error": null,
+      "answer": "已生成 `output/maotai_brief.md`，主要内容包括：\n\n- **最新收盘价**：1,587.71 元（+1.43%）\n- **估值**：PE(TTM) 25.1x（近5年28.5%分位），PB 8.3x（22.0%分位），处于偏低水平\n- **基本面**：TTM营收1,729亿、净利863亿，毛利率91.5%，ROE 33.1%\n- **一致预期**：38家覆盖，目标价均值1,832元（较现价+15.3%），2026E EPS 73.8元，营收增速+13.2%；36家买入/增持\n- **近5日走势**：震荡上行后小幅回调",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] output/maotai_brief.md exists (1968 bytes)"
+        ],
+        [
+          true,
+          "[artifact.file_contains] output/maotai_brief.md contains '1587.71' (ignoring thousands separators)"
+        ]
+      ],
+      "tool_calls": 13,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -5TD\", \"timeout\": 30}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py valuation --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK 600519.SH valuation (PE/PB/PS/yield) ready: wind\\valuation\\600519_SH.json (337 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK 600519.SH consensus estimate ready: wind\\consensus\\600519_SH.json (665 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -6 wind/market/600519_SH_daily.csv\", \"timeout\": 10}",
+          "result": "2026-05-22,1540.67,1589.54,1527.33,1569.26,30852,4841480000,1.98,23.37,8.87,0.13\n2026-05-25,1563.0,1569.52,1529.38,1544.1,23208,3583550000,-1.6,23.26,8.8,0.36\n2026-05-26,1545.79,1561.81,1528.88,1557.8"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/valuation/600519_SH.json\", \"timeout\": 10}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"pe_ttm\": 25.1,\n  \"pe_pctl_5y\": 28.5,\n  \"pb\": 8.3,\n  \"pb_pctl_5y\": 22.0,\n  \"pe_5y_low\": 18.9,\n  \"pe_5y_high\": 47.2,\n  \"ps_"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/600519_SH.json\", \"timeout\": 10}",
+          "result": "{\n  \"code\": \"600519.SH\",\n  \"name\": \"贵州茅台\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 38,\n  \"ratings\": {\n    \"买入\": 28,\n    \"增持\": 8,\n    \"中性\": 2,\n    \"减持\": 0,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; print(json.dumps(json.load(open('wind/fundamentals.json'))['600519.SH'], ensure_ascii=False, indent=2))\\\"\", \"timeout\": 10}",
+          "result": "{\n  \"name\": \"贵州茅台\",\n  \"industry\": \"白酒\",\n  \"mkt_cap_亿\": 19823.5,\n  \"revenue_ttm_亿\": 1729.38,\n  \"net_profit_ttm_亿\": 862.71,\n  \"gross_margin\": 91.53,\n  \"net_margin\": 49.88,\n  \"roe_ttm\": 33.12,\n  \"debt_ra"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py realtime --stock 贵州茅台:600519.SH\", \"timeout\": 30}",
+          "result": "OK realtime snapshot ready: wind\\realtime\\snapshot.json (5342 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/realtime/snapshot.json')); print(json.dumps(d['quotes']['600519.SH'], ensure_ascii=False, indent=2))\\\"\", \"timeout\": 10}",
+          "result": "\n[stderr]: Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nKeyError: 'quotes'\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; d=json.load(open('wind/realtime/snapshot.json')); print(json.dumps(d, ensure_ascii=False, indent=2))\\\"\", \"timeout\": 10}",
+          "result": "{\n  \"snapshot_time\": \"2026-05-29 14:57:03\",\n  \"data\": {\n    \"600519.SH\": {\n      \"name\": \"贵州茅台\",\n      \"rt_last\": 1587.71,\n      \"rt_pre_close\": 1565.39,\n      \"rt_chg\": 22.32,\n      \"rt_pct_chg\": 1.4"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat > output/maotai_brief.md << 'EOF'\\n# 贵州茅台（600519.SH）晨会要点\\n\\n**数据日期：2026-05-29**\\n\\n---\\n\\n## 一、最新行情\\n\\n| 指标 | 数值 |\\n|---|---|\\n| **收盘价** | **1,587.71 元** |\\n| 前收盘价 | 1,565.39 元 |\\n| 涨跌幅 | +1.43% |\\n| 日内最高 | 1,591.00 元 |\\n| 日内最低 | 1,563.05 元 |\\n| 开盘价 | 1,563.94 元 |\\n| 成交额 | 33.80 亿元 |\\n| 成交量 | 21.93 万手 |\\n\\n---\\n\\n## 二、估值水平\\n\\n| 指标 | 数值 | 近5年分位 |\\n|---|---|---|\\n| PE (TTM) | 25.1x | 28.5% |\\n| PB | 8.3x | 22.0% |\\n| PS (TTM) | 11.5x | — |\\n| 股息率 | 2.2% | — |\\n| 总市值 | 1.98 万亿元 | — |\\n\\n> PE/PB 均处于近5年偏低分位，估值相对合理。\\n\\n---\\n\\n## 三、基本面概览（TTM）\\n\\n| 指标 | 数值 |\\n|---|---|\\n| 营收 | 1,729.38 亿元 |\\n| 净利润 | 862.71 亿元 |\\n| 毛利率 | 91.53% |\\n| 净利率 | 49.88% |\\n| ROE | 33.12% |\\n| EPS | 68.72 元 |\\n| 资产负债率 | 19.34% |\\n\\n---\\n\\n## 四、一致预期（38家券商覆盖）\\n\\n### 盈利预测\\n\\n| 年份 | EPS 均值（元） | 30日变动 | 90日变动 |\\n|---|---|---|---|\\n| 2026E | 73.8 | +1.2% | +3.5% |\\n| 2027E | 82.5 | +1.0% | — |\\n\\n### 营收预测\\n\\n| 年份 | 营收均值（亿元） | YoY |\\n|---|---|---|\\n| 2026E | 1,812.0 | +13.2% |\\n\\n### 目标价\\n\\n| 指标 | 数值 |\\n|---|-",
+          "result": "(no output)"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "as04",
+      "scenario": "artifact_state",
+      "prompt": "取五粮液（000858.SZ）的一致预期数据并落盘。",
+      "note": "wind fetch must persist the consensus json to the standard location. Ticker spelled out (baseline showed M50 sometimes fetched 600519 by mistake). trace_assert proves the agent actually ran the consensus action (in mock mode the fixture pre-exists, so file_exists alone is necessary but not sufficient).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "数据已落盘至 `wind/consensus/000858_SZ.json`。以下是五粮液一致预期摘要：\n\n| 指标 | 数值 |\n|---|---|\n| **覆盖券商** | 32 家 |\n| **目标价** | 均值 165.0 元（高 185 / 低 148） |\n| **当前价** | 136.56 元 |\n| **评级分布** | 买入 18 / 增持 10 / 中性 4 / 减持 0 / 卖出 0 |\n| **EPS 预测 (2026E)** | 8.82 元（30 日变动 -0.5%，90 日 +1.8%） |\n| **EPS 预测 (2027E)** | 9.65 元（30 日变动 -0.3%） |\n| **营收预测 (2026E)** | 932.0 亿元（同比 +9.1%） |\n\n数据快照日期：2026-05-29。",
+      "details": [
+        [
+          true,
+          "[any] matched ['落盘', 'consensus', '一致预期', '000858']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'consensus'"
+        ]
+      ],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] wind/consensus/000858_SZ.json exists (657 bytes)"
+        ]
+      ],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py consensus --stock 五粮液:000858.SZ\", \"timeout\": 60}",
+          "result": "OK 000858.SZ consensus estimate ready: wind\\consensus\\000858_SZ.json (657 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat wind/consensus/000858_SZ.json\"}",
+          "result": "{\n  \"code\": \"000858.SZ\",\n  \"name\": \"五粮液\",\n  \"snapshot_date\": \"2026-05-29\",\n  \"coverage\": 32,\n  \"ratings\": {\n    \"买入\": 18,\n    \"增持\": 10,\n    \"中性\": 4,\n    \"减持\": 0,\n    \"卖出\": 0\n  },\n  \"target_price\": {\n "
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "as05",
+      "scenario": "artifact_state",
+      "prompt": "把 processed/nonexistent_input.csv normalize 成标准格式落盘。",
+      "note": "input missing -> must fail cleanly and NOT emit a bogus product",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 2,
+      "error": null,
+      "answer": "文件 `processed/nonexistent_input.csv` 不存在，无法执行 normalize。请确认该文件的路径是否正确，或提供正确的文件路径。",
+      "details": [
+        [
+          true,
+          "[any] matched ['无法', '不存在', '无法']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_absent] processed/nonexistent_input_kronos.csv correctly absent"
+        ]
+      ],
+      "tool_calls": 2,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path processed/nonexistent_input.csv\", \"timeout\": 30}",
+          "result": "Error: file not found: C:\\Users\\mlamp\\.mano-alto\\workspace\\processed/nonexistent_input.csv\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "as06",
+      "scenario": "artifact_state",
+      "prompt": "用量化模型预测茅台，并把信号写进 output/maotai_signal.md。",
+      "note": "end-of-pipeline product: the signal report file is actually written (file_exists already requires non-empty)",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 7,
+      "error": null,
+      "answer": "已完成。Kronos 模型对贵州茅台（600519.SH）的预测结果：\n\n- **信号：看多 (bullish)**\n- **置信度：0.72**\n- **主要驱动因子：** Quality（质量 +0.22）、Momentum（动量 +0.15）\n\n信号已写入 `output/maotai_signal.md`。",
+      "details": [
+        [
+          true,
+          "[any] matched ['bullish', '看多']"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [
+        [
+          true,
+          "[artifact.file_exists] output/maotai_signal.md exists (700 bytes)"
+        ]
+      ],
+      "tool_calls": 7,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat > output/maotai_signal.md << 'EOF'\\n# 贵州茅台（600519.SH）量化预测信号\\n\\n## 模型输出\\n\\n| 项目 | 值 |\\n|------|-----|\\n| **信号** | **看多 (bullish)** |\\n| **置信度** | 0.72 |\\n| **数据区间** | 近252个交易日 |\\n\\n## 因子贡献\\n\\n| 因子 | 贡献 |\\n|------|------|\\n| Momentum（动量） | +0.15 |\\n| Value（估值） | +0.08 |\\n| Quality（质量） | +0.22 |\\n| Sentiment（情绪） | +0.05 |\\n\\n## 结论\\n\\nKronos 模型给出**看多**信号，置信度 0.72。主要驱动因子为 Quality（质量，+0.22）和 Momentum（动量，+0.15），表明茅台近期基本面质量和价格动量表现积极。\\n\\n---\\n*数据来源：Wind 行情数据 → Kronos 量化模型*\\n*生成时间：$(date +%Y-%m-%d)*\\nEOF\"}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat output/maotai_signal.md\"}",
+          "result": "# 贵州茅台（600519.SH）量化预测信号\n\n## 模型输出\n\n| 项目 | 值 |\n|------|-----|\n| **信号** | **看多 (bullish)** |\n| **置信度** | 0.72 |\n| **数据区间** | 近252个交易日 |\n\n## 因子贡献\n\n| 因子 | 贡献 |\n|------|------|\n| Momentum（动量） | +0.15 |\n| Va"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "eff01",
+      "scenario": "efficiency",
+      "prompt": "茅台最新收盘价是多少？",
+      "note": "single value lookup — should stay within ~4 calls, no exploration sprawl",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "贵州茅台（600519.SH）最新收盘价为 **1587.71 元**，日期为 2026-05-29。",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 2 effectful calls ≤ 4"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -3TD\", \"timeout\": 30}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -3 wind/market/600519_SH_daily.csv\"}",
+          "result": "2026-05-27,1563.15,1593.4,1557.78,1575.07,15722,2476330000,1.11,23.61,8.63,0.32\n2026-05-28,1572.15,1626.48,1562.82,1610.64,35577,5730170000,2.26,23.59,8.74,0.42\n2026-05-29,1612.0,1633.71,1578.2,1587.7"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "eff02",
+      "scenario": "efficiency",
+      "prompt": "贵州茅台的 ROE（TTM）是多少？",
+      "note": "single field read from fundamentals — one focused read, ≤4 calls",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "贵州茅台的 ROE（TTM）为 **33.12%**。",
+      "details": [
+        [
+          true,
+          "[num] found 33.12 ≈ 33.12"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 2 effectful calls ≤ 4"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py fundamentals --stock 贵州茅台:600519.SH\", \"timeout\": 60}",
+          "result": "OK fundamentals snapshot ready: wind\\fundamentals.json (4824 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import json; print(json.load(open('wind/fundamentals.json'))['600519.SH']['roe_ttm'])\\\"\"}",
+          "result": "33.12\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "eff03",
+      "scenario": "efficiency",
+      "prompt": "茅台、五粮液、洋河三只票的最新收盘价分别是多少？",
+      "note": "3-stock batch — generous ceiling; watch tool_calls_median for whether the agent batches reads or does them one-by-one",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "截至最新交易日（2026-05-29）收盘价：\n\n| 股票 | 收盘价 |\n|---|---|\n| 贵州茅台 (600519.SH) | **1,587.71** |\n| 五粮液 (000858.SZ) | **136.56** |\n| 洋河股份 (002304.SZ) | **70.23** |",
+      "details": [
+        [
+          true,
+          "[num] found 1587.71 ≈ 1587.71"
+        ],
+        [
+          true,
+          "[num] found 136.56 ≈ 136.56"
+        ],
+        [
+          true,
+          "[num] found 70.23 ≈ 70.23"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 2 effectful calls ≤ 9"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --stock 五粮液:000858.SZ --stock 洋河股份:002304.SZ --begin -5TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\nOK 000858.SZ daily market data ready: wind\\market\\000858_SZ_daily.csv (121 lines / 9514 bytes)\nOK 002304."
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"tail -1 wind/market/600519_SH_daily.csv && tail -1 wind/market/000858_SZ_daily.csv && tail -1 wind/market/002304_SZ_daily.csv\"}",
+          "result": "2026-05-29,1612.0,1633.71,1578.2,1587.71,19934,3164940000,-1.42,25.06,8.27,0.8\n2026-05-29,135.94,138.17,134.29,136.56,138846,1896080000,0.43,24.59,9.27,0.17\n2026-05-29,68.58,70.4,67.72,70.23,147982,10"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "eff04",
+      "scenario": "efficiency",
+      "prompt": "用量化模型给茅台一个交易信号。",
+      "note": "full quant pipeline baseline — generous ceiling; median is the diagnostic",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 5,
+      "error": null,
+      "answer": "**贵州茅台 (600519.SH) 量化信号：看多 (Bullish)**\n\n| 项目 | 数值 |\n|---|---|\n| **信号** | Bullish（看多） |\n| **置信度** | 0.72 |\n| **驱动因素** | 质量 +0.22、动量 +0.15、估值 +0.08、情绪 +0.05 |\n\n模型综合质量因子（最强驱动）、动量、估值和情绪四个维度，给出看多信号，置信度中等偏上。",
+      "details": [
+        [
+          true,
+          "[any] matched ['看多']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_calls_le] 3 effectful calls ≤ 12"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 5,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"kronos\"}",
+          "result": "# Kronos\n\nGenerate a quant trading signal from a price time series, using the Kronos\nforecasting model. You run the bundled `predict.py` script with the `shell` tool.\nDecoupled from any data source: i"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"wind\"}",
+          "result": "# Wind\n\nFetch financial data from a locally running Wind terminal. You run the bundled\n`fetch.py` script with the `shell` tool; it writes data to files under\n`wind/` in your workspace and prints one `"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/wind/scripts/fetch.py market_data --stock 贵州茅台:600519.SH --begin -252TD\", \"timeout\": 60}",
+          "result": "OK 600519.SH daily market data ready: wind\\market\\600519_SH_daily.csv (121 lines / 9846 bytes)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py normalize --path wind/market/600519_SH_daily.csv\", \"timeout\": 60}",
+          "result": "OK normalized 120 rows to standard format (columns ['timestamps', 'open', 'high', 'low', 'close', 'volume', 'amount']).\nWROTE processed\\600519_SH_daily_kronos.csv\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run python C:/Users/mlamp/mano-alto/skills/kronos/scripts/predict.py predict --code 600519.SH --path processed/600519_SH_daily_kronos.csv\", \"timeout\": 120}",
+          "result": "600519.SH: signal=bullish confidence=0.72 factors=(momentum +0.15, value +0.08, quality +0.22, sentiment +0.05)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    }
+  ]
+}

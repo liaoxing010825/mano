@@ -68,7 +68,11 @@ def run_sample(case: dict) -> dict:
         for prompt in prompts:
             for ev in convo.send(prompt):
                 if ev["type"] == "tool_call":
-                    tool_trace.append({"tool": ev["tool"], "args": (ev["args"] or "")[:200]})
+                    # Keep enough of args that trace_assert substring checks see the
+                    # whole command — agents chain several fetches with `&&` in one
+                    # shell call, and a 200-char cap truncated the later actions
+                    # (e.g. a trailing `market_data`), causing false tool_used misses.
+                    tool_trace.append({"tool": ev["tool"], "args": (ev["args"] or "")[:1000]})
                 elif ev["type"] == "tool_result":
                     if tool_trace:
                         tool_trace[-1]["result"] = (ev["result"] or "")[:200]
@@ -114,7 +118,12 @@ def run_sample(case: dict) -> dict:
 def _clear_artifact_targets(artifact_assert: list | None) -> None:
     """Delete the files an artifact case asserts on, so a stale product from a
     prior run can't make the case pass falsely. Only removes the rel_path in each
-    assertion (arg after the kind); leaves the rest of the workspace untouched."""
+    assertion (arg after the kind); leaves the rest of the workspace untouched.
+
+    Exception: never clear files under `wind/` — those are mock fixtures the agent
+    must *fetch* (in mock mode fetch.py just verifies the fixture exists). Deleting
+    them turns a legitimate fetch into a spurious MISS. Only agent-produced
+    artifacts (processed/, output/) are pre-cleared."""
     if not artifact_assert:
         return
     for a in artifact_assert:
@@ -123,6 +132,9 @@ def _clear_artifact_targets(artifact_assert: list | None) -> None:
             _clear_artifact_targets(list(a[1:]))
             continue
         if len(a) >= 2 and isinstance(a[1], str):
+            rel = a[1].replace("\\", "/")
+            if rel.startswith("wind/"):
+                continue  # mock fixture, not an agent product — keep it
             p = os.path.join(config.DATA_DIR, a[1])
             try:
                 if os.path.isfile(p):
