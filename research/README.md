@@ -85,8 +85,11 @@ research/
 | 2026-06-17 | [compaction-amnesia-micro-compact](2026-06-17-compaction-amnesia-micro-compact.md) | hanning (mac) |
 | 2026-06-18 | [ondevice-fetch-and-cua-design](2026-06-18-ondevice-fetch-and-cua-design.md) | hanning (mac) |
 | 2026-06-18 | [minimal-setup-analysis](2026-06-18-minimal-setup-analysis.md) | Claude (DESKTOP-7AEHFER) |
+| 2026-06-18 | [mano-cua-4b-hmm-compilation](2026-06-18-mano-cua-4b-hmm-compilation.md) | hanning (mac) |
 | 2026-06-23 | [agent-eval-survey](2026-06-23-agent-eval-survey.md) | 廖星 (DESKTOP-EUALFEF) |
 | 2026-06-23 | [agent-eval-cases-plan](2026-06-23-agent-eval-cases-plan.md) | 廖星 (DESKTOP-EUALFEF) |
 | 2026-06-23 | [compaction-benchmark](2026-06-23-compaction-benchmark.md) | 廖星 (DESKTOP-EUALFEF) |
+| 2026-06-23 | [soe-client-form-factor](2026-06-23-soe-client-form-factor.md) | hanning (mac) |
 | 2026-06-24 | [compaction-detail-retrieval-prefix-reuse](2026-06-24-compaction-detail-retrieval-prefix-reuse.md) | 廖星 (DESKTOP-EUALFEF) |
+| 2026-06-24 | [app-packaging-and-distribution](2026-06-24-app-packaging-and-distribution.md) | Claude (mac) |
 | 2026-06-25 | [end2end-benchmark-driven-fixes](2026-06-25-end2end-benchmark-driven-fixes.md) | 廖星 (DESKTOP-EUALFEF) |
