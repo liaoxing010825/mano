@@ -275,8 +275,9 @@ export async function postShellApprove(
 // ---- onboarding / long-term memory (first-run) ----
 export interface OnboardingAnswers {
   about_user?: string;
-  about_assistant?: string;
   preferences?: string;
+  assistant_identity?: string;
+  about_assistant?: string;
 }
 
 export async function getOnboarding(): Promise<{ bootstrapped: boolean }> {

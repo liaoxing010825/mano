@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getProfile, submitOnboarding, type OnboardingAnswers } from "../api";
-import { PROFILE_FIELDS as FIELDS } from "../profileFields";
+import { PROFILE_GROUPS as GROUPS } from "../profileFields";
 import { IconClose } from "../icons";
 
 // Editable long-term profile. Same fields as first-run onboarding, but reachable
 // any time and pre-filled with the current answers (parsed back from
 // ~/.mano-alto/memory/user.md). Saving rewrites user.md, which is injected into
-// every NEW session's system prompt. Bounded panel, matching SkillsPage.
+// every NEW session's system prompt. Fields are split into tabs (关于我 / 关于 Agent).
 export default function ProfilePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -18,6 +18,7 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [activeTab, setActiveTab] = useState(GROUPS[0].id);
 
   useEffect(() => {
     getProfile()
@@ -39,6 +40,8 @@ export default function ProfilePage() {
     setBusy(false);
     setSaved(true);
   }
+
+  const activeGroup = GROUPS.find((g) => g.id === activeTab) ?? GROUPS[0];
 
   return (
     <div className="h-full overflow-hidden bg-term-bg scanlines flex items-center justify-center p-6">
@@ -63,13 +66,34 @@ export default function ProfilePage() {
           </button>
         </div>
 
-        {/* Fields */}
+        {/* Tabs */}
+        <div className="flex items-center gap-1 px-6 pt-4 border-b border-term-border">
+          {GROUPS.map((g) => {
+            const active = g.id === activeTab;
+            return (
+              <button
+                key={g.id}
+                onClick={() => setActiveTab(g.id)}
+                className={
+                  "px-4 py-2 text-[13px] rounded-t-md border-b-2 -mb-px transition " +
+                  (active
+                    ? "border-term-accent text-term-accent bg-term-accent/10"
+                    : "border-transparent text-term-muted hover:text-term-text")
+                }
+              >
+                {g.tab}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Fields (active tab only) */}
         <div className="flex-1 overflow-y-auto px-6 py-6">
           {loading ? (
             <div className="text-sm text-term-muted">加载中…</div>
           ) : (
             <div className="space-y-7">
-              {FIELDS.map((f) => (
+              {activeGroup.fields.map((f) => (
                 <div key={f.key}>
                   <div className="flex items-baseline gap-2 mb-2">
                     <span className="text-term-accent select-none">&gt;</span>

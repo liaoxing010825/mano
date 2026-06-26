@@ -30,9 +30,10 @@ USER_MAX_LINES = 30
 # of truth shared by build_user_memory (write) and read_answers (read-back for the
 # profile editor). The web onboarding/profile UI uses the same keys.
 PROFILE_FIELDS = [
-    ("用户", "about_user"),       # who the user is (role, focus, expertise)
-    ("助手", "about_assistant"),  # how the user wants the assistant to behave
-    ("偏好", "preferences"),      # output/style preferences
+    ("用户", "about_user"),          # who the user is (role, focus, expertise)
+    ("偏好", "preferences"),         # user's output/style preferences
+    ("助手身份", "assistant_identity"),  # the role/persona the user wants the agent to play
+    ("助手风格", "about_assistant"),  # how the user wants the assistant to behave
 ]
 
 
