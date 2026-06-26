@@ -123,3 +123,50 @@ To C / 个人  → 没有介质，只能网络下载
 - 待补（离线化）：skill 依赖的离线 wheel 缓存 / 内网私有 PyPI 镜像。
 - 待定（远期 C 端）：21G 网络下载的续传/校验/CDN，仅在启动 To C 时再建。
 - 待实测：USB 灌 21G 进 DDR 的冷启时间（产品体感）。
+
+---
+
+## 附：源码保护与框架决策（2026-06-26 调研）
+
+交付前的关键问题：**Tauri 封装会暴露源码吗？要不要为保护源码改 Rust/Go？** 结论先行：**Tauri 与源码保护正交，不该用"能否保护源码"来决定用不用 Tauri；保护靠编译核心，不靠换壳。**
+
+### 保护边界（用户定，按优先级）
+| 内容 | 文件 | 是否可暴露 | 手段 |
+| --- | --- | --- | --- |
+| **agent loop 架构** | `agent.py`（loop/compaction/护栏/token计数/工具派发）+ `tools/`（shell/skill/view_image 实现） | **绝不暴露（唯一硬要求）** | **Nuitka 编译成原生二进制** |
+| **sys prompt** | `prompts.py` | 倾向不暴露，**但工程上无法避免逆向时可接受暴露** | 编进二进制（顺带），不为它较劲 |
+| **skill** | `skills/*`（SKILL.md + scripts） | **可暴露** | 保持明文，啥都不做 |
+
+要点：skill 是**用户自定义、社区可发布**的，执行方式由作者定（python3/nodejs/任意 script，不绑 `uv`）——**可读性是设计目标，不是要保护的东西**。
+
+### 三层暴露真相（实测 .app + Claude Code 分发包）
+- **Tauri/Rust 壳**：`mano-alto.app/Contents/MacOS/app` 是 Mach-O 编译二进制 → 不暴露。✅
+- **前端**：JS 运行在 webview，只能 minify，永远可扒 → **别把 IP 放前端**。
+- **Python 后端**：解释型，明文 `.py` → 不编译就全裸。**且当前原型 .app 根本没打包 Python**，靠编译期路径去仓库找 `.py` 跑——给别人=直接给全部源码。
+
+### 关键洞察：保护与"用什么壳"无关
+壳（Tauri/Electron/PyWebView）只负责开窗口+起进程，**保护不了 Python 业务逻辑**。无论换什么壳，Python 暴露程度一样。→ Tauri 去留只看 **信创/ARM 实测**（系统 WebView 在统信/麒麟+龙芯能否跑通），不看源码保护。
+
+### 架构红利：核心编译、skill 明文，天然不冲突
+agent loop 是主进程，skill 脚本是 `subprocess`（`uv run`/`python3`/…）拉起的**独立子进程**（同"torch 与主进程隔离"机制）。→ **编译主进程完全不影响 skill**：核心进二进制、skill 照样明文热插拔，两者井水不犯河水。用户"skill 可暴露 + loop 不可暴露"的诉求，被这套"文件驱动+子进程 skill"架构天然满足。
+
+### sys prompt：守不住是行业常态（实证）
+- 同机加密 agent↔daemon（127.0.0.1:8000）**不能真保护 prompt**：客户=机器主人有 root，收发两端+密钥+内存都在其手里；prompt 在 agent 内存（加密前）和 daemon 内存（解密后喂模型）必然明文。加密只把"抓包可见"抬高到"需内存取证"，是抬门槛非保证。
+- **Claude Code 实证**：普通用户 `npm i` 只得到 `cli.js`（8.7MB minified JS，非加密）。一条 `grep "You are Claude Code" cli.js` 即抓出完整 sys prompt 首句；抓 HTTPS 请求体可得全文（网上已有大量 leaked system prompts 仓库）。Anthropic 有资源用任何语言，仍只 minify——**因为客户端运行的代码，投入再多也只是抬门槛**。这印证用户判断：别为 sys prompt 较劲。
+- 顺手可做（低成本收口）：daemon 侧**不 log 明文 prompt**（OpenAI 兼容 daemon 常默认记 request body，最易泄露）；agent 侧 `trust_env=False` 已有（少一个抓包面）。
+
+### 改 Rust/Go 值不值？——不值
+| 方案 | loop 保护 | 代价 |
+| --- | --- | --- |
+| Python 明文 | 0 | - |
+| **Python + Nuitka** | ⭐⭐⭐⭐ | 小（加编译步骤） |
+| 重写 Rust/Go | ⭐⭐⭐⭐⭐ | **巨大（重写主进程~3700行 + 数周停滞 + 混合架构）** |
+
+- Rust/Go 静态逆向更难一档（无 CPython 残留），但：① **sys prompt 照样明文**（`strings` 可抓，与语言无关）；② **动态分析**（attach 调试器/dump 内存/抓 syscall）对 Rust 和 Nuitka 几乎一样有效——决心逆向者走动态，不反编译机器码。Rust 只把静态难度 9→9.5，动态那条路对两者都敞开。
+- **隐性大坑**：生态深度依赖 Python（skill 多为 py、Kronos=torch、文件驱动+subprocess 的优雅）。重写只能重写主进程 → 变成 Rust 主进程 + Python 子进程的**混合体**，引入 Rust 全部复杂度却只保护一层，**最终保护边界和"Nuitka 编译主进程 + 明文 Python skill"几乎一样**。
+- 端侧/卖设备/国企：物理交付+单机+数据不出设备已是最强一层；真护城河在**模型权重/算力棒推理栈/数据 know-how/skill 生态**，重写 Rust 一个都保护不到。
+
+### 结论与待决
+- **结论**：源码保护 = **Nuitka 编译 agent loop（`agent.py`+`tools/`，可含 `prompts.py`）**，零重写、保留全部 Python 生态，满足"loop 不可暴露"硬要求。**skill 保持明文**（设计目标）。**sys prompt 接受可暴露**（行业常态，Claude Code 同）。**不重写 Rust/Go**（边际收益 << 代价，且救不了真暴露面）。**Tauri 去留与此脱钩**，只看信创/ARM 实测。
+- **Rust 仅作 plan B**：若未来实测 Nuitka 在龙芯/麒麟编不通或产物易逆，再评估。
+- **待实测（未做 PoC）**：Nuitka 在目标架构上能否编译 `agent.py`（含 openai/httpx 依赖）；编译后主进程 `subprocess` 调明文 skill（任意语言）的路径解析/cwd 是否仍正常。本轮按用户决定**不跑 PoC**，留待正式交付阶段。
