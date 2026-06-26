@@ -36,6 +36,11 @@ uv run --script ${SKILL_DIR}/scripts/excel_xlsx.py tocsv --path book.xlsx --out 
 
 ## What to keep in mind
 
+- **Target file not found → say so, don't substitute.** If the `--path` you were
+  given does not exist, report that plainly and run `ls` to show what the directory
+  actually contains, so the user can confirm the right file. NEVER read a
+  neighboring or similarly-named `.xlsx` in its place, and never report another
+  file's values as if they were the requested file's.
 - **For data analysis (sum/filter/pivot), export to CSV then compute** (e.g. with
   a `python3 -c` pandas one-liner) — don't try to do analysis through this tool.
 - **openpyxl reads/writes formulas but does not calculate them.** `read --values`

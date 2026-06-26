@@ -43,6 +43,11 @@ uv run --script ${SKILL_DIR}/scripts/word_docx.py replace --path report.docx --o
 
 ## What to keep in mind
 
+- **Target file not found → say so, don't substitute.** If the `--path` you were
+  given does not exist, report that plainly and run `ls` to show what the directory
+  actually contains, so the user can confirm the right file. NEVER read a
+  neighboring or similarly-named `.docx` in its place, and never report another
+  file's values as if they were the requested file's.
 - **Editing an existing file = use `replace`, not read-then-recreate.** Recreating
   loses the original's styles, headers, tables, and layout. `replace` preserves them.
 - **`read` shows text, not everything.** Tracked changes, comments, and field

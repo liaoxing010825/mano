@@ -35,9 +35,16 @@ uv run --script ${SKILL_DIR}/scripts/pdf_tool.py split --path doc.pdf --pages 2-
 
 ## What to keep in mind
 
+- **Target PDF not found → say so, don't substitute.** If the `--path` you were
+  given does not exist, report that plainly and run `ls` to show what the directory
+  actually contains, so the user can confirm the right file. NEVER read a
+  neighboring or similarly-named PDF in its place, and never report another file's
+  values as if they were the requested file's.
 - **Scanned PDFs (images) yield no text/tables** — there's no OCR here. If `text`
   returns "(no extractable text — PDF may be scanned images)", tell the user it's
-  a scanned document rather than guessing its contents.
+  a scanned document rather than guessing its contents. The same holds for a blank
+  page or a page whose only content is an image: report "no extractable text", do
+  NOT render it to an image and infer a date/number/title from a near-blank picture.
 - **Table extraction is best-effort.** Complex/merged-cell layouts may come out
   imperfect; sanity-check before relying on the numbers.
 - **Filling PDF forms is not supported** in this skill — only text/table

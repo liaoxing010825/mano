@@ -38,6 +38,11 @@ cat outline.txt | uv run --script ${SKILL_DIR}/scripts/pptx_tool.py create --out
 
 ## What to keep in mind
 
+- **Target file not found → say so, don't substitute.** If the `--path` you were
+  given does not exist, report that plainly and run `ls` to show what the directory
+  actually contains, so the user can confirm the right file. NEVER read a
+  neighboring or similarly-named `.pptx` in its place, and never report another
+  file's values as if they were the requested file's.
 - **One `---` per slide boundary.** Forgetting it puts everything on one slide.
   First line of each block = title; keep titles short.
 - **Text only.** This generates a clean text-based deck (title + bullets) using the

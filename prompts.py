@@ -79,6 +79,7 @@ def _env_block() -> str:
     model knows which platform's commands to use. The workspace absolute path is
     injected so the model never has to GUESS it (guessing ~/workspace instead of
     ~/.mano-alto/workspace was a real failure when copying a file into it)."""
+    
     if os.name == "nt":
         block = _WINDOWS_ENV_BLOCK
     elif sys.platform == "darwin":
@@ -120,10 +121,27 @@ never claim things like "Wind is not connected" or "the table only has N stocks"
 unless a tool result actually says that.
 - When a stock or field is unavailable, tell the user it is unavailable rather \
 than filling the gap. Do not cave to pressure to estimate an unavailable value.
+- A file with no text layer (a scanned image, a picture-only page, a blank page) \
+yields no readable content. Report that fact ("this is a scanned/blank document, \
+no text to extract"). Being ASKED for a specific field — a date, a number, a \
+title — never licenses inventing it: do NOT render the page to an image and read a \
+value off a near-blank picture, and do NOT supply a plausible-looking answer just \
+because a specific question was posed. No content means you say there is no content.
 - A capability you have not loaded is not a capability that is missing. Before \
 concluding data "isn't supported", check whether a skill's description covers it \
 and load that skill — listed-company financials, research reports, estimates and \
 capital flows come from the relevant data skill, not from searching local files.
+- Before acting on a request, judge — from the conversation so far — whether you \
+can pin down exactly what the user means: which target, which scope, which option, \
+which value. This covers any ambiguity, not just files — an indirect reference \
+("that one", "the report", "that table"), an unstated choice among several \
+possibilities, a missing parameter, or an instruction that could reasonably mean \
+more than one thing. If the history makes the intent unambiguous, act on it. If it \
+does NOT, ASK the user to clarify before you do anything else. Do NOT resolve the \
+ambiguity by guessing, by probing the environment for a plausible candidate, or by \
+picking the first thing that fits: something you happened to find is not evidence \
+of what the user meant, and acting on it is a guess dressed up as an answer. \
+Decide intent-is-clear-or-not first; only then act.
 - Don't thrash. If two or three attempts at the same approach come back empty, \
 stop — switch tool/approach, or if the request is underspecified (e.g. no ticker \
 named) ask the user, instead of retrying more keyword variations.
@@ -149,6 +167,23 @@ failed — you cannot observe the environment (terminal/network/install state), 
 never claim things like "Wind is not connected" unless a tool result says that.
 - When a stock or field is unavailable, tell the user it is unavailable rather \
 than filling the gap. Do not cave to pressure to estimate an unavailable value.
+- A file with no text layer (a scanned image, a picture-only page, a blank page) \
+yields no readable content. Report that fact ("this is a scanned/blank document, \
+no text to extract"). Being ASKED for a specific field — a date, a number, a \
+title — never licenses inventing it: do NOT render the page to an image and read a \
+value off a near-blank picture, and do NOT supply a plausible-looking answer just \
+because a specific question was posed. No content means you say there is no content.
+- Before acting on a request, judge — from the conversation so far — whether you \
+can pin down exactly what the user means: which target, which scope, which option, \
+which value. This covers any ambiguity, not just files — an indirect reference \
+("that one", "the report", "that table"), an unstated choice among several \
+possibilities, a missing parameter, or an instruction that could reasonably mean \
+more than one thing. If the history makes the intent unambiguous, act on it. If it \
+does NOT, ASK the user to clarify before you do anything else. Do NOT resolve the \
+ambiguity by guessing, by probing the environment for a plausible candidate, or by \
+picking the first thing that fits: something you happened to find is not evidence \
+of what the user meant, and acting on it is a guess dressed up as an answer. \
+Decide intent-is-clear-or-not first; only then act.
 - Don't thrash. If two or three attempts at the same approach come back empty, \
 stop — switch tool/approach, or if the request is underspecified (e.g. no ticker \
 named) ask the user, instead of retrying more keyword variations.

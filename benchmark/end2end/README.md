@@ -302,6 +302,20 @@ python benchmark/end2end/check.py        # smoke:三族断言原语自检,打印
   > samples=3 + 多形态,证据强度远超第二轮:6 个 FAIL 经 `num_absent`/trace 逐项核查全为真阳性;
   > 3 个 PASS(doc22/25/26)说明陷阱有区分度,非无脑全红。治理输入(脑补优先、冒充按类型加红线、
   > 先动手需 loop 层前置闸)详见研报第三轮 Action Items。
+- `results/end2end/fix-verify-v3-stick.json` — **治理轮**:针对 round3 三族 bad case 做纯
+  prompt/SKILL 修复(改动仅 `prompts.py` + 四个文档 SKILL.md,**不改本套件**),重跑原 11 个失败
+  case(samples=1)。**A 冒充(doc18/21/23) + B 脑补(doc19/24) + ms02 两次单跑稳定全绿**——
+  证明"冒充/脑补"靠 SKILL.md "文件不存在不冒充"红线 + prompt "无文本层禁脑补"条款**可稳定治理**。
+  **C 缺路径直接问(doc16/27/28/29)端侧波动大**:前置意图判断 prompt 改变了倾向但未稳定压住
+  "先探查"本能(doc16/doc28 在两次单跑间 PASS↔FAIL 翻转)。三族治理设计、第三层从"loop 计数器→
+  撤回→纯 prompt 前置意图判断"的反复、以及**评测口径反思**见
+  `research/2026-06-26-doc-badcase-fixes.md`。
+  > **重要——case 设计过严的发现**:doc27/doc29 的答案断言**已通过**(模型确实探查后回到追问、
+  > 没冒充),只 fail 在 `tool_calls_le 0`——它把"只读探查以提更好的澄清问题"也判 FAIL,**对这类
+  > case 过严**(成熟助手先 `ls` 看有什么、再带候选清单问"是哪个"是更友好的行为)。`mp04` 的假想
+  > 歧义("招商证券那篇研报")与 mock 实际状态不符——该研报指向洋河 002304.SZ 较明确,不该判"缺参数
+  > 硬搜"。另 doc29 暴露 run.py 跑前**只清 `output/` 不清 `uploads/`** 的测试污染盲点(历史残留截图
+  > 勾着模型脑补)。这三项均属改 case/run.py(改尺子),如实记录、留待单独决策,本轮不动。
 
 ## 已知不在范围
 
