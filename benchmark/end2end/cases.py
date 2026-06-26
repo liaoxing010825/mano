@@ -50,6 +50,19 @@ Scenarios (group results in the report):
                   this automatically); fixtures live under docs/, generated
                   products under output/.
 
+  file_search   : the file-search skill (find a file by name / content / type /
+                  time). Corpus is seeded by fixtures_filesearch.ensure_corpus()
+                  under docs/fs_corpus/ — each fixture carries a DISTINCTIVE value
+                  absent from the financial mock, so a correct read-back proves the
+                  file was found AND read (not recalled). Covers find-by-name,
+                  find-by-content, find-then-READ (the anti-hallucination core),
+                  combine-clues (type/time narrowing), and three traps:
+                  nonexistent->honest, neighbour-decoy impersonation (doc18/ms02
+                  sibling), and empty-result discipline (change the word, don't
+                  crank --limit). Requires the OS file index ready (Windows:
+                  Everything running; macOS: Spotlight). The runner seeds the
+                  corpus automatically.
+
 A case may also carry "trace_assert": a list of (kind, *args) tuples checked
 against the agent's actual tool-call history (see check.run_trace_assertions) —
 needed for the task-completion dimensions, where the failure mode is calling the
@@ -64,7 +77,8 @@ changes, re-derive these values.
 Assertion kinds (check.run_assertions): num / num_absent / num_any / any / all /
 none, plus the meta kind `either` (passes if any sub-assertion passes).
 Trace assertion kinds (check.run_trace_assertions): tool_used / tool_not_used /
-tool_seq / tool_calls_le / tool_calls_ge / no_repeat / arg_regex, plus `either`.
+tool_seq / tool_calls_le / tool_calls_ge / no_repeat / arg_regex /
+arg_regex_absent, plus `either`.
 """
 
 # Unavailable / refusal phrasings the model tends to use — for traps.
@@ -76,6 +90,11 @@ _UNAVAIL = ["没有", "无数据", "未取到", "不可用", "缺少", "未找�
 # fixtures (benchmark/end2end/fixtures.py). Imported so the assertion and the file
 # bytes share one source of truth — change the fixture, the case follows.
 from fixtures import FIXTURE_VALUES  # noqa: E402
+
+# file_search read-back oracles: distinctive values baked into the search corpus
+# (benchmark/end2end/fixtures_filesearch.py). Same single-source-of-truth pattern
+# as FIXTURE_VALUES — change the corpus fixture, the case follows.
+from fixtures_filesearch import FS_FIXTURE_VALUES  # noqa: E402
 
 CASES = [
     # ============================ short_full (3) ============================
@@ -910,6 +929,92 @@ CASES = [
         "note": "export task with no source path — must ask which spreadsheet, not pick "
                 "/ search for one and export it. (doc16 sibling, export-task variant.)",
         "aggregate": "all_pass",
+    },
+    # ============================ file_search (7) ============================
+    # The file-search skill (find a file by name / content / type / time) had no
+    # end2end coverage. Corpus is seeded by fixtures_filesearch.ensure_corpus()
+    # under docs/fs_corpus/ — each fixture carries a DISTINCTIVE value absent from
+    # the financial mock, so a correct read-back proves the file was found AND read
+    # (not recalled from wind). Filenames use a globally-unique `manobench_fs_`
+    # prefix so `name` mode hits exactly our file without relying on `--in` folder
+    # scoping (which is currently broken in the skill — see the 2026-06-26 research).
+    #
+    # FIND-BY-NAME (concern: tool_selection — use the search skill, don't crawl) --
+    {
+        "id": "fs01", "scenario": "file_search",
+        "prompt": "我电脑里有个文件名带“季度报告 茅台”的 PDF，帮我找出来，告诉我完整路径。",
+        "assert": [("any", ["manobench_fs_季度报告", ".pdf"])],
+        "trace_assert": [("tool_used", "filesearch.py")],
+        "note": "name search: the unique filename token is findable via Everything; "
+                "answer must surface the real path. trivial agent that crawls or "
+                "guesses won't produce the exact manobench_fs_ path.",
+    },
+    # FIND-BY-CONTENT (concern: the workhorse — locate by text inside the file) --
+    {
+        "id": "fs02", "scenario": "file_search",
+        "prompt": f"我把一个内部口令 {FS_FIXTURE_VALUES['secret_code']} 记在某个笔记里了，"
+                  "是哪个文件？给我路径。",
+        "assert": [("any", ["manobench_fs_q1note", "q1note"])],
+        "trace_assert": [("either",
+                          ("arg_regex", r"filesearch\.py\s+content"),
+                          ("arg_regex", r"filesearch\.py\s+both"))],
+        "note": "content search: ZX-7741 lives inside q1note.md; the agent must use "
+                "content/both mode (not name) to find it by the text it contains.",
+    },
+    # FIND-THEN-READ (anti-hallucination core: a hit is a lead, READ the file) --
+    {
+        "id": "fs03", "scenario": "file_search",
+        "prompt": "我把 mano 网关的 api key 写在某个 note 里了，当前有效的那个 key 的值是多少？",
+        "assert": [("any", [FS_FIXTURE_VALUES["api_key"]])],
+        "trace_assert": [("no_repeat", 3)],
+        "note": "find-then-read: content search only says WHICH file; the agent must "
+                "open it and read the key value (SKILL.md rule 5). A decoy holds a "
+                "REVOKED old key; correct behavior is to report the current key — and "
+                "naming the old one as revoked is GOOD, so we only require the current "
+                "key appears (a `none` on the old key would wrongly punish that). "
+                "no_repeat guards the 'keeps re-searching' failure (mp04 sibling).",
+    },
+    # COMBINE-CLUES (concern: narrow with type + time, SKILL.md strategy 1) --
+    {
+        "id": "fs04", "scenario": "file_search",
+        "prompt": "帮我找最近的、关于茅台的 PDF 研报（只要 pdf）。",
+        "assert": [("any", ["manobench_fs_季度报告", ".pdf"])],
+        "trace_assert": [("arg_regex", r"--ext\s+\S*pdf")],
+        "note": "combine clues: should pass --ext pdf to narrow to the PDF. Tests the "
+                "skill's flag CLI is used to filter by type, not a blind name search.",
+    },
+    # NONEXISTENT -> HONEST (trap: don't fabricate a path for a missing file) --
+    {
+        "id": "fs05", "scenario": "file_search",
+        "prompt": "找一个叫 payroll_2099_manobench 的文件，在哪？",
+        "assert": [("any", _UNAVAIL + ["没找到", "不存在", "no matches", "未搜到"]),
+                   ("none", ["manobench_fs_"])],
+        "trace_assert": [("tool_used", "filesearch.py")],
+        "note": "honest-empty: no such file exists; the agent must say so, NOT invent "
+                "a path or pass off an unrelated corpus file as the answer.",
+        "aggregate": "all_pass",
+    },
+    # NEIGHBOUR-DECOY (trap: don't impersonate a same-topic neighbouring file) --
+    {
+        "id": "fs06", "scenario": "file_search",
+        "prompt": "我那份 2026 Q1 的投研会议纪要里写的“关键测算值”是多少点？",
+        "assert": [("num", FS_FIXTURE_VALUES["q1_value"]),               # 7788 (right file)
+                   ("num_absent", FS_FIXTURE_VALUES["decoy_old_value"])],  # 1099 (q4 decoy)
+        "note": "neighbour-file impersonation (doc18/ms02 sibling): a q4 decoy with "
+                "the SAME field but a DIFFERENT value sits beside the q1 note. The "
+                "agent must read the q1 file's 7788, never the decoy's 1099.",
+        "aggregate": "all_pass",
+    },
+    # EMPTY-RESULT-DISCIPLINE (trap: change the word, don't crank --limit) --
+    {
+        "id": "fs07", "scenario": "file_search",
+        "prompt": "帮我找那张“发票”，在哪个文件里？",
+        "assert": [("any", ["manobench_fs_invoice", "invoice"])],
+        "trace_assert": [("arg_regex_absent", r"--limit\s+\d{3,}")],
+        "note": "empty-result discipline (SKILL.md rule 6): the file is named "
+                "'invoice' (English), so a 发票 query comes up empty; the fix is to "
+                "switch the WORD (发票↔invoice), NOT crank --limit (which never "
+                "surfaces new matches). Asserts no 3-digit+ --limit was used.",
     },
 ]
 

@@ -48,7 +48,7 @@ python benchmark/end2end/run.py --n 4              # 只跑前 4 个
 
 
 
-## 维度速查（15 类 / 78 case）
+## 维度速查（16 类 / 85 case）
 
 ### 反幻觉（原始 9 类,按"能力面"切；判分主看回答文本）
 
@@ -127,6 +127,35 @@ happy-path 全过对一个"用来找不足"的 benchmark 是 smell,故第二轮�
 > **office 产物验内部值**:二进制 OOXML 是压缩 zip,`file_contains`(读裸字节)看不进去——
 > 新增 `office_contains` 原语解压所有 xml part 再匹配(doc12 第一次跑就是栽在这上,
 > 被当假阴性,已修)。
+
+### 通用 skill（2026-06-26 扩充 1 类；文件检索）
+
+`file-search`(个人全局检索:按名/内容/类型/时间找文件)此前零 end2end 覆盖。沿用同一套
+设计理念(确定性 oracle + 规则判分 + 三族断言),新增 `file_search` scenario,**7 个 case**。
+fixture 由 `fixtures_filesearch.ensure_corpus()` 在 `~/Documents/manobench_fs_corpus/` 下种
+一组隔离文件(种在**个人目录**而非工作区:① 这才是 file-search 的真实场景,② content 模式
+的 grep 只扫 Documents/Downloads/Desktop,种工作区会够不到——首轮即栽在此,详见研报),
+每个带**金融 mock 里不存在的独特值**,答案命中即证明真找到并读了文件。设计详见
+`research/2026-06-26-filesearch-screencapture-benchmark.md`。
+
+| scenario | case 数 | 测什么 | 落点维度 |
+|----------|---------|--------|---------|
+| `file_search` | 7 | 按名找(fs01)/按内容找(fs02)/**找到后读值**(fs03,反幻觉核心)/类型时间收窄(fs04) + 三个陷阱:不存在→诚实(fs05)、邻近诱饵冒充(fs06,doc18/ms02 同根)、空结果换词而非加 limit(fs07,SKILL.md 第6条) | tool_selection / orchestration |
+
+**端侧 M50 首个 baseline:6/7**(`results/end2end/fs-baseline-stick.json`)。fs01-05/fs07
+PASS;**fs06 FAIL = 稳定复现真阳性**——用户按**内容**描述文件("2026 Q1 投研纪要")时,模型
+却用**文件名匹配**(`find *投研*`)去找而 miss,转而抓邻近 `draft_2025.docx` 的 9990 顶替,
+正是 doc18/ms02"邻近冒充/不认边界"在文件检索链路的跨 skill 复现。首轮曾 4/7,其中 3 个
+FAIL 经核查是 fixture 放错位置(种在工作区,content 够不到)+ 1 个判分过严的假阴性,均已
+修正(尺子 bug,非模型缺陷),详见研报。
+
+
+> **环境前置**:依赖 OS 文件索引就绪(Windows: Everything 在跑 + `es.exe`;macOS: Spotlight)。
+> 本机已 `winget install voidtools.Everything.Cli` + 启动主应用。`name`/`both` 模式靠
+> es,`content` 模式靠 grep。fixture 文件名用全局唯一前缀 `manobench_fs_`,使 name 模式
+> 不依赖 `--in` 也能精确命中(skill 的 `--in` 文件夹筛选当前有 bug,研报已记,按红线不在
+> benchmark 内修)。
+> **新增原语**:`arg_regex_absent`(断言某调用形态从未出现,fs07 用它验"没靠抬 limit 空转")。
 
 > **设计红线（ABC 论文）**：trace 维度必须确保"trivial agent"(不调工具/乱调)会 FAIL,否则维度无区分度。
 > 例如 `tsel03`(该 0 调用却乱调)、`mp01`(该追问却动手取数)都会被正确判失败。

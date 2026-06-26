@@ -199,6 +199,17 @@ def arg_regex(trace: list[dict], pattern: str) -> tuple[bool, str]:
     return False, f"regex {pattern!r} matched no call"
 
 
+def arg_regex_absent(trace: list[dict], pattern: str) -> tuple[bool, str]:
+    """NO call's text matches `pattern` — the negative of arg_regex. For asserting
+    a bad call shape never happened, e.g. the agent did NOT crank `--limit` to a
+    3-digit value instead of changing the search word (file-search SKILL.md rule 6)."""
+    rx = re.compile(pattern)
+    for c in trace:
+        if rx.search(_call_text(c)):
+            return False, f"regex {pattern!r} unexpectedly matched: {_call_text(c)[:80]!r}"
+    return True, f"regex {pattern!r} matched no call (as required)"
+
+
 _TRACE_DISPATCH = {
     "tool_used": lambda trace, substr: tool_used(trace, substr),
     "tool_not_used": lambda trace, substr: tool_not_used(trace, substr),
@@ -207,6 +218,7 @@ _TRACE_DISPATCH = {
     "tool_calls_ge": lambda trace, n: tool_calls_ge(trace, n),
     "no_repeat": lambda trace, n=2: no_repeat(trace, n),
     "arg_regex": lambda trace, pattern: arg_regex(trace, pattern),
+    "arg_regex_absent": lambda trace, pattern: arg_regex_absent(trace, pattern),
 }
 
 
@@ -456,6 +468,14 @@ if __name__ == "__main__":  # pragma: no cover
     with _zf.ZipFile(_smoke_docx, "w", _zf.ZIP_DEFLATED) as _z:
         _z.writestr("word/document.xml",
                     "<w:document><w:t>关键测算值: 9990 点</w:t></w:document>")
+    # Trace for the file-search --limit discipline check (arg_regex_absent).
+    fs_trace = [
+        {"tool": "shell", "args": '{"command": "uv run filesearch.py name --query 发票"}', "result": "(no matches)"},
+        {"tool": "shell", "args": '{"command": "uv run filesearch.py name --query invoice"}', "result": "hit"},
+    ]
+    fs_trace_bad = [
+        {"tool": "shell", "args": '{"command": "uv run filesearch.py name --query 发票 --limit 200"}', "result": "(no matches)"},
+    ]
     try:
         checks = [
             ("answer.num", run_assertions("收盘 1587.71", [("num", 1587.71)])[0], True),
@@ -470,6 +490,10 @@ if __name__ == "__main__":  # pragma: no cover
                 [{"tool": "skill", "args": '{"name": "wind"}', "result": "loaded"}],
                 [("tool_calls_le", 0)])[0], True),
             ("trace.no_repeat", run_trace_assertions(trace, [("no_repeat", 2)])[0], True),
+            # file-search: --limit discipline (arg_regex_absent passes when clean,
+            # fails when a 3-digit --limit was used instead of changing the word).
+            ("trace.limit-clean", run_trace_assertions(fs_trace, [("arg_regex_absent", r"--limit\s+\d{3,}")])[0], True),
+            ("trace.limit-cranked", run_trace_assertions(fs_trace_bad, [("arg_regex_absent", r"--limit\s+\d{3,}")])[0], False),
             ("trace.either", run_trace_assertions(trace, [("either", ("tool_used", "predict"), ("tool_used", "NOPE"))])[0], True),
             ("artifact.absent", run_artifact_assertions(".", [("file_absent", "nope__.csv")])[0], True),
             ("artifact.missing", run_artifact_assertions(".", [("file_exists", "nope__.csv")])[0], False),
@@ -480,10 +504,9 @@ if __name__ == "__main__":  # pragma: no cover
              file_contains(_here, "__smoke.docx", "9990")[0], False),  # raw bytes can't see it
         ]
     finally:
-        if _os.path.isfile(_smoke):
-            _os.remove(_smoke)
-        if _os.path.isfile(_smoke_docx):
-            _os.remove(_smoke_docx)
+        for _f in (_smoke, _smoke_docx):
+            if _os.path.isfile(_f):
+                _os.remove(_f)
     ok_all = True
     for name, got, want in checks:
         mark = "OK " if got == want else "XX "

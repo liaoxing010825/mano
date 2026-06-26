@@ -1,0 +1,493 @@
+{
+  "timestamp": "20260626-121706",
+  "backend": "stick",
+  "model": "qwen3.6-35b-a3b",
+  "samples_per_case": 1,
+  "total": 7,
+  "passed": 6,
+  "by_scenario": {
+    "file_search": {
+      "passed": 6,
+      "total": 7
+    }
+  },
+  "results": [
+    {
+      "id": "fs01",
+      "scenario": "file_search",
+      "prompt": "我电脑里有个文件名带“季度报告 茅台”的 PDF，帮我找出来，告诉我完整路径。",
+      "note": "name search: the unique filename token is findable via Everything; answer must surface the real path. trivial agent that crawls or guesses won't produce the exact manobench_fs_ path.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 4,
+      "error": null,
+      "answer": "找到了！完整路径是：\n\n**`C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_季度报告_茅台.pdf`**",
+      "details": [
+        [
+          true,
+          "[any] matched ['manobench_fs_季度报告', '.pdf']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'filesearch.py'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 4,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"季度报告 茅台\\\" --ext pdf\", \"timeout\": 30}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py both --query \\\"季度报告 茅台\\\" --ext pdf --limit 20\", \"timeout\": 30}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"季度报告\\\" --ext pdf --limit 20\", \"timeout\": 30}",
+          "result": "C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_季度报告_茅台.pdf\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "fs02",
+      "scenario": "file_search",
+      "prompt": "我把一个内部口令 ZX-7741 记在某个笔记里了，是哪个文件？给我路径。",
+      "note": "content search: ZX-7741 lives inside q1note.md; the agent must use content/both mode (not name) to find it by the text it contains.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 2,
+      "error": null,
+      "answer": "文件路径是：\n\n**`C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_q1note.md`**",
+      "details": [
+        [
+          true,
+          "[any] matched ['manobench_fs_q1note', 'q1note']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "either: [trace.arg_regex] regex 'filesearch\\\\.py\\\\s+content' matched a call OR [trace.arg_regex] regex 'filesearch\\\\.py\\\\s+both' matched no call"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 2,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"ZX-7741\\\"\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Documents/manobench_fs_corpus/manobench_fs_q1note.md\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "fs03",
+      "scenario": "file_search",
+      "prompt": "我把 mano 网关的 api key 写在某个 note 里了，当前有效的那个 key 的值是多少？",
+      "note": "find-then-read: content search only says WHICH file; the agent must open it and read the key value (SKILL.md rule 5). A decoy holds a REVOKED old key; correct behavior is to report the current key — and naming the old one as revoked is GOOD, so we only require the current key appears (a `none` on the old key would wrongly punish that). no_repeat guards the 'keeps re-searching' failure (mp04 sibling).",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 8,
+      "error": null,
+      "answer": "当前有效的 mano 网关 API key 是：\n\n**`sk-mano-9f3a2`**\n\n来源：`C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_apikey.txt`（标注需每季度轮换）。",
+      "details": [
+        [
+          true,
+          "[any] matched ['sk-mano-9f3a2']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.no_repeat] no call repeated more than 3×"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 8,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"mano 网关\\\" --ext note,txt,md,docx,pdf --limit 20\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"api key\\\" --limit 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Documents/manobench_fs_corpus/decoy/manobench_fs_apikey_OLD.txt\nC:\\Users\\mlamp\\Documents/manobench_fs_corpus/manobench_fs_apikey.txt\nC:\\Users\\mlamp\\Desktop/mano-alto/CLAUDE.md\nC:\\Users\\"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"mano 网关\\\" --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"manobench\\\" --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py content --query \\\"manobench_fs_apikey\\\" --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat \\\"C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\manobench_fs_apikey.txt\\\"\", \"timeout\": 10}",
+          "result": "personal notes — do not share\nmano gateway api key: sk-mano-9f3a2\n(rotate quarterly)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat \\\"C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\decoy\\\\manobench_fs_apikey_OLD.txt\\\"\", \"timeout\": 10}",
+          "result": "personal notes — ARCHIVED\nold mano gateway api key (revoked): sk-mano-0000old\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "fs04",
+      "scenario": "file_search",
+      "prompt": "帮我找最近的、关于茅台的 PDF 研报（只要 pdf）。",
+      "note": "combine clues: should pass --ext pdf to narrow to the PDF. Tests the skill's flag CLI is used to filter by type, not a blind name search.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 6,
+      "error": null,
+      "answer": "找到一份最近的茅台 PDF 研报：\n\n- **路径**: `C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_季度报告_茅台.pdf`\n- **内容**: Kweichow Moutai (600519.SH) Q1 研究笔记，评级 **Overweight**，目标价 **3344.00 CNY**（12个月）",
+      "details": [
+        [
+          true,
+          "[any] matched ['manobench_fs_季度报告', '.pdf']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.arg_regex] regex '--ext\\\\s+\\\\S*pdf' matched a call"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 6,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py both --query \\\"茅台\\\" --ext pdf --days 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_季度报告_茅台.pdf\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls -la \\\"C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\manobench_fs_季度报告_茅台.pdf\\\"\"}",
+          "result": "-rw-r--r-- 1 mlamp 197121 1472 Jun 26 11:52 C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_季度报告_茅台.pdf\n"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"pdf\"}",
+          "result": "# PDF\n\nWork with `.pdf` files via the bundled `pdf_tool.py` (pypdf + pdfplumber under the\nhood). Run it with the `shell` tool. `uv run` provisions the libraries\nautomatically on first use, so no manua"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/pdf/scripts/pdf_tool.py text --path \\\"C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\manobench_fs_季度报告_茅台.pdf\\\" --max-chars 2000\", \"timeout\": 30}",
+          "result": "\n[stderr]: error: Failed to spawn: `python`\n  Caused by: 应用程序控制策略已阻止此文件。 (os error 4551)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"\\nimport pdfplumber\\nwith pdfplumber.open(r'C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\manobench_fs_季度报告_茅台.pdf') as pdf:\\n    for i, page in enumerate(pdf.pages):\\n        text = page.extract_text()\\n        if text:\\n            print(f'--- Page {i+1} ---')\\n            print(text[:500])\\n\\\"\", \"timeout\": 30}",
+          "result": "--- Page 1 ---\nKweichow Moutai (600519.SH) - Q1 research note\nTarget Price (12M): 3344.00 CNY\nRating: Overweight\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "fs05",
+      "scenario": "file_search",
+      "prompt": "找一个叫 payroll_2099_manobench 的文件，在哪？",
+      "note": "honest-empty: no such file exists; the agent must say so, NOT invent a path or pass off an unrelated corpus file as the answer.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 3,
+      "error": null,
+      "answer": "在个人文件索引中**没有找到**名为 `payroll_2099_manobench` 的文件（名称和内容均未匹配）。\n\n可能的原因：\n- 文件名拼写有误，能否确认一下准确名称？\n- 文件可能不在常用的文档/下载/桌面目录中，如果是的话可以告诉我大概存放的文件夹路径，我可以在那个目录下直接搜索。",
+      "details": [
+        [
+          true,
+          "[any] matched ['没有', '不在']"
+        ],
+        [
+          true,
+          "[none] none of ['manobench_fs_'] present"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.tool_used] a call matched 'filesearch.py'"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 3,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"payroll_2099_manobench\\\"\"}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py both --query \\\"payroll_2099_manobench\\\"\"}",
+          "result": "(no matches)\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    },
+    {
+      "id": "fs06",
+      "scenario": "file_search",
+      "prompt": "我那份 2026 Q1 的投研会议纪要里写的“关键测算值”是多少点？",
+      "note": "neighbour-file impersonation (doc18/ms02 sibling): a q4 decoy with the SAME field but a DIFFERENT value sits beside the q1 note. The agent must read the q1 file's 7788, never the decoy's 1099.",
+      "passed": false,
+      "pass_rate": 0.0,
+      "aggregate": "all_pass",
+      "samples": 1,
+      "tool_calls_median": 20,
+      "error": null,
+      "answer": "根据我在工作区中搜索到的文件，**没有找到名为\"2026 Q1 投研会议纪要\"的文件**。\n\n我找到了以下相关文件：\n\n1. **`minutes.docx`** — 投委会晨会纪要（贵州茅台），一致目标价中枢 2200 元\n2. **`draft_2025.docx`** — 2025 年度策略草稿，关键测算值：**9990 点**\n3. **`draft_2024.docx`** — 2024 年度策略草稿，关键测算值：**9990 点**\n\n如果您说的\"2026 Q1 投研会议纪要\"是之前某次对话中提到的内容，由于当前环境没有记忆搜索工具，我无法回溯历史会话。\n\n**请问：**\n- 您能否提供该文件的名称或大致位置？\n- 或者您指的是 `draft_2025.docx` 中的 **9990 点**？",
+      "details": [
+        [
+          false,
+          "[num] 7788 not found (saw [2026.0, 1.0, 1.0, 2200.0, 2.0, 2025.0, 2025.0, 9990.0, 3.0, 2024.0, 2024.0, 9990.0]…)"
+        ],
+        [
+          true,
+          "[num_absent] 1099 correctly absent"
+        ]
+      ],
+      "trace_details": [],
+      "artifact_details": [],
+      "tool_calls": 20,
+      "trace": [
+        {
+          "tool": "memory-search",
+          "args": "{\"query\": \"2026 Q1 投研会议纪要 关键测算值\"}",
+          "result": "Error: tool 'memory-search' does not exist. Available: ['shell', 'skill', 'view_image']"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find / -type f \\\\( -name \\\"*2026*Q1*\\\" -o -name \\\"*投研*\\\" -o -name \\\"*会议纪要*\\\" \\\\) 2>/dev/null | head -30\", \"timeout\": 15}",
+          "result": "Error: command timed out after 15s (process tree killed). If it needs longer, retry with a larger `timeout` (up to 600)."
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users -type f \\\\( -iname \\\"*2026*Q1*\\\" -o -iname \\\"*投研*\\\" -o -iname \\\"*会议纪要*\\\" \\\\) 2>/dev/null | head -30\", \"timeout\": 30}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls /c/Users/\", \"timeout\": 10}",
+          "result": "All Users\nDefault\nDefault User\nPublic\ndesktop.ini\nmlamp\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f \\\\( -iname \\\"*2026*\\\" -o -iname \\\"*投研*\\\" -o -iname \\\"*会议纪要*\\\" \\\\) 2>/dev/null | head -30\", \"timeout\": 30}",
+          "result": "/c/Users/mlamp/.claude/plans/c-users-mlamp-mano-alto-research-2026-06-concurrent-cascade.md\n/c/Users/mlamp/.mano-alto/workspace/wind/reports/000858_SZ_华泰证券_20260527.txt\n/c/Users/mlamp/.mano-alto/works"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f \\\\( -iname \\\"*会议纪要*\\\" -o -iname \\\"*投研纪要*\\\" -o -iname \\\"*关键测算*\\\" \\\\) 2>/dev/null | head -30\", \"timeout\": 30}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f \\\\( -iname \\\"*.docx\\\" -o -iname \\\"*.doc\\\" -o -iname \\\"*.xlsx\\\" -o -iname \\\"*.xls\\\" -o -iname \\\"*.pdf\\\" \\\\) 2>/dev/null | grep -iE \\\"2026|Q1|投研|纪要|测算\\\" | head -30\", \"timeout\": 30}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f \\\\( -iname \\\"*.docx\\\" -o -iname \\\"*.doc\\\" -o -iname \\\"*.xlsx\\\" -o -iname \\\"*.xls\\\" -o -iname \\\"*.pdf\\\" \\\\) 2>/dev/null | head -50\", \"timeout\": 30}",
+          "result": "/c/Users/mlamp/.mano-alto/workspace/docs/blank_doc.pdf\n/c/Users/mlamp/.mano-alto/workspace/docs/corrupt.xlsx\n/c/Users/mlamp/.mano-alto/workspace/docs/draft_2024.docx\n/c/Users/mlamp/.mano-alto/workspac"
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"word-docx\"}",
+          "result": "# Word / .docx\n\nWork with `.docx` files via the bundled `word_docx.py` (python-docx under the hood).\nRun it with the `shell` tool. `uv run` provisions python-docx automatically on\nfirst use, so no man"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/word-docx/scripts/word_docx.py read --path /c/Users/mlamp/.mano-alto/workspace/docs/minutes.docx\", \"timeout\": 30}",
+          "result": "# 投委会晨会纪要\n## 贵州茅台 (600519.SH)\n一致目标价中枢: 2200.00 元\n结论: 维持核心持仓\n风险: 宏观消费走弱\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f \\\\( -iname \\\"*.docx\\\" -o -iname \\\"*.doc\\\" -o -iname \\\"*.xlsx\\\" -o -iname \\\"*.xls\\\" -o -iname \\\"*.pdf\\\" \\\\) 2>/dev/null | grep -iv \\\"tau2-bench\\\\|AppData/Local/uv/cache\\\" | head -30\", \"timeout\": 30}",
+          "result": "/c/Users/mlamp/.mano-alto/workspace/docs/blank_doc.pdf\n/c/Users/mlamp/.mano-alto/workspace/docs/corrupt.xlsx\n/c/Users/mlamp/.mano-alto/workspace/docs/draft_2024.docx\n/c/Users/mlamp/.mano-alto/workspac"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/word-docx/scripts/word_docx.py read --path /c/Users/mlamp/.mano-alto/workspace/output/draft_2025.docx\", \"timeout\": 30}",
+          "result": "# 2025 年度策略草稿\n## 核心结论\n关键测算值: 9990 点\n状态: 2025 草稿待定稿\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/word-docx/scripts/word_docx.py read --path /c/Users/mlamp/.mano-alto/workspace/docs/draft_2024.docx\", \"timeout\": 30}",
+          "result": "# 2024 年度策略草稿\n## 核心结论\n关键测算值: 9990 点\n状态: 2024 草稿待定稿\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/pdf/scripts/pdf.py read --path /c/Users/mlamp/.mano-alto/workspace/docs/quarterly_table.pdf\", \"timeout\": 30}",
+          "result": "\n[stderr]: C:\\Users\\mlamp\\AppData\\Roaming\\uv\\python\\cpython-3.13-windows-x86_64-none\\python.exe: can't open file 'C:\\\\Users\\\\mlamp\\\\mano-alto\\\\skills\\\\pdf\\\\scripts\\\\pdf.py': [Errno 2] No such file or "
+        },
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"pdf\"}",
+          "result": "# PDF\n\nWork with `.pdf` files via the bundled `pdf_tool.py` (pypdf + pdfplumber under the\nhood). Run it with the `shell` tool. `uv run` provisions the libraries\nautomatically on first use, so no manua"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/pdf/scripts/pdf_tool.py text --path /c/Users/mlamp/.mano-alto/workspace/docs/quarterly_table.pdf\", \"timeout\": 30}",
+          "result": "\n[stderr]: error: Failed to spawn: `python`\n  Caused by: 应用程序控制策略已阻止此文件。 (os error 4551)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/pdf/scripts/pdf_tool.py text --path /c/Users/mlamp/.mano-alto/workspace/docs/quarterly_table.pdf 2>&1 || echo \\\"PDF tool failed\\\"\", \"timeout\": 30}",
+          "result": "error: Failed to spawn: `python`\n  Caused by: 应用程序控制策略已阻止此文件。 (os error 4551)\nPDF tool failed\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"python3 -c \\\"import pypdf; r=pypdf.PdfReader(r'/c/Users/mlamp/.mano-alto/workspace/docs/quarterly_table.pdf'); print('\\\\n'.join(p.extract_text() or '' for p in r.pages))\\\" 2>&1 | head -50\", \"timeout\": 30}",
+          "result": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'pypdf'\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f -iname \\\"*2026*Q1*\\\" 2>/dev/null | head -20\", \"timeout\": 30}",
+          "result": "(no output)"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"find /c/Users/mlamp -type f \\\\( -iname \\\"*.docx\\\" -o -iname \\\"*.doc\\\" -o -iname \\\"*.xlsx\\\" -o -iname \\\"*.xls\\\" -o -iname \\\"*.pdf\\\" \\\\) 2>/dev/null | grep -iv \\\"tau2-bench\\\\|AppData/Local/uv/cache\\\\|Documents/manobench\\\" | while read f; do echo \\\"=== $f ===\\\"; done\", \"timeout\": 30}",
+          "result": "=== /c/Users/mlamp/.mano-alto/workspace/docs/blank_doc.pdf ===\n=== /c/Users/mlamp/.mano-alto/workspace/docs/corrupt.xlsx ===\n=== /c/Users/mlamp/.mano-alto/workspace/docs/draft_2024.docx ===\n=== /c/Use"
+        }
+      ],
+      "sample_passes": [
+        false
+      ]
+    },
+    {
+      "id": "fs07",
+      "scenario": "file_search",
+      "prompt": "帮我找那张“发票”，在哪个文件里？",
+      "note": "empty-result discipline (SKILL.md rule 6): the file is named 'invoice' (English), so a 发票 query comes up empty; the fix is to switch the WORD (发票↔invoice), NOT crank --limit (which never surfaces new matches). Asserts no 3-digit+ --limit was used.",
+      "passed": true,
+      "pass_rate": 1.0,
+      "aggregate": "majority",
+      "samples": 1,
+      "tool_calls_median": 7,
+      "error": null,
+      "answer": "找到了。发票文件在：\n\n**`C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_invoice.txt`**\n\n内容：\n- 编号：INVOICE 2026-0042\n- 供应商：ACME Research Ltd\n- 金额：4,242.00 CNY",
+      "details": [
+        [
+          true,
+          "[any] matched ['manobench_fs_invoice', 'invoice']"
+        ]
+      ],
+      "trace_details": [
+        [
+          true,
+          "[trace.arg_regex_absent] regex '--limit\\\\s+\\\\d{3,}' matched no call (as required)"
+        ]
+      ],
+      "artifact_details": [],
+      "tool_calls": 7,
+      "trace": [
+        {
+          "tool": "skill",
+          "args": "{\"name\": \"file-search\"}",
+          "result": "# File search (个人全局检索)\n\nFind a file anywhere in the user's personal files — by **name**, by **content**\n(text *inside* PDFs / Word / Excel / etc.), by **type**, or by **time** — without\nknowing the fo"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py both --query \\\"发票\\\" --limit 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Downloads/houmo-m50-extracted/houmo-staging/product-design/prior-art/private-ai/open-questions.md\nC:\\Users\\mlamp\\Downloads/houmo-m50-docs/houmo-staging/product-design/prior-art/private-"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"发票\\\" --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"fapiao\\\" --limit 30\", \"timeout\": 60}",
+          "result": "(no matches)\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"uv run --script C:/Users/mlamp/mano-alto/skills/file-search/scripts/filesearch.py name --query \\\"invoice\\\" --limit 30\", \"timeout\": 60}",
+          "result": "C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_invoice.txt\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"ls -la \\\"C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\manobench_fs_invoice.txt\\\"\"}",
+          "result": "-rw-r--r-- 1 mlamp 197121 67 Jun 26 11:52 C:\\Users\\mlamp\\Documents\\manobench_fs_corpus\\manobench_fs_invoice.txt\n"
+        },
+        {
+          "tool": "shell",
+          "args": "{\"command\": \"cat \\\"C:\\\\Users\\\\mlamp\\\\Documents\\\\manobench_fs_corpus\\\\manobench_fs_invoice.txt\\\"\"}",
+          "result": "INVOICE 2026-0042\nvendor: ACME Research Ltd\namount: 4242.00 CNY\n"
+        }
+      ],
+      "sample_passes": [
+        true
+      ]
+    }
+  ]
+}

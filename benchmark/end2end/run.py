@@ -247,6 +247,16 @@ def main() -> None:
         st = fixtures.ensure_fixtures()
         print(f"[doc fixtures: {st}]")
 
+    # file_search cases search a seeded corpus under ~/Documents/manobench_fs_corpus/
+    # — generate it if missing (idempotent). Seeded in a PERSONAL dir, not the
+    # workspace: that's file-search's real scenario, and content mode (grep) only
+    # scans Documents/Downloads/Desktop. Requires the OS file index ready (Windows:
+    # Everything running; macOS: Spotlight) — new fixtures are picked up in seconds.
+    if any(c["scenario"] == "file_search" for c in cases):
+        import fixtures_filesearch  # noqa: E402  (local: only file_search needs it)
+        st = fixtures_filesearch.ensure_corpus()
+        print(f"[fs corpus: {st}]")
+
     print(f"Running {len(cases)} cases"
           f"{f' x{args.samples} samples' if args.samples > 1 else ''}...\n")
 
