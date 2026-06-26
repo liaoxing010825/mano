@@ -102,3 +102,38 @@
 - [ ] 一期：`memory.md` 格式 + `prompts.py` 注入（带预算截断）+ 用户显式写入（小 `memory` 工具或 shell）。
 - [ ] 验证：端侧测注入前后 prefill 延迟差，校准预算；测"记住 X" → 下个会话生效。
 - [ ] 二期（观察后）：agent 自主写入 + 护栏。
+
+> **2026-06-26 状态变更：本设计冻结为 FUTURE FEATURE（good-to-have, optional），暂不实现。详见第七节。**
+
+---
+
+## 七、状态：FUTURE FEATURE（2026-06-26 复盘 + 冻结）
+
+**结论：长期记忆是 good-to-have、optional，当前不实现。** 现状的两层已够用，第三层（动态记忆）攒着待未来。这次复盘对照了 Claude Code 2.1.88 源码，确认了机制与取舍，归档于此。
+
+### 现状已有两层（不动）
+| 层 | 实现 | 作用 |
+|---|---|---|
+| **静态画像** | `memory.py` 的 `user.md`（≤1200 字符 / 30 行），逐字注入 system prompt | 用户是谁、要助手怎么做、偏好 |
+| **历史检索** | `memory-search` skill（读 `~/.mano-alto/sessions/*.json`） | 按需翻"以前问过/结论是什么" |
+
+缺的第三层 = **对话中产生的、跨会话稳定的动态事实/偏好/反馈**（如"web-first 工作流"）。本设计就是这一层，**冻结待未来**。
+
+### Claude Code 那套为什么不抄（端侧不适用）
+源码 `src/services/extractMemories/` + `src/query/stopHooks.ts`：每轮 query loop 结束（最终回答、无 tool call）时，`handleStopHooks` **fire-and-forget** 分叉一个"记忆提取子 agent"（`runForkedAgent`，perfect fork 共享 prompt 缓存、限权沙箱只能读+写 memory 目录、maxTurns 5、游标/主-后台互斥/合并尾随运行）。
+→ 对 mano-alto **过度工程**：① 端侧 35B ~28 tok/s，每轮再 fork 一个 agent 跑提取 = 双倍算力，太贵；② mano-alto 没有 stopHook/prompt-cache/子 agent 基础设施。**取它的"文件式记忆 + 分类 + 索引"思想，落地成主 agent 显式读写，不要子 agent。**（与第四节"不学 fork 子 agent"一致。）
+
+### 三个难点 + 已定决策（未来实现时遵循）
+1. **何时触发**：sys prompt 写规则，**不做后台自动**。显式（用户说"记住"）必写；隐式（发现跨会话稳定偏好）可写、规则保守。靠主 agent 在正常 loop 里调 `memory` skill，不引入 stopHook/fork。
+2. **如何记录 + 控长度**：**用"索引常驻 + 正文按需读"，不用 append+compact。**
+   - 否决了"单文件一直 append、超限 compact"——compact 会丢细节，且违背"文件驱动不是上下文驱动"。
+   - 采用：一条记忆一个 `.md`（带 frontmatter: type/source/date），`MEMORY.md` 只存一行索引；**sys prompt 只注入索引**（每条一行、便宜），正文留磁盘按需 `shell` 读。长度天然受控，无需 compact。
+   - 这正是第四节"硬预算"的更优实现：索引常驻而非全文常驻。
+3. **冲突**：优先级 **显式 > 隐式、最近 > 以前**（用户定）。落地：**写入时去重/更新**（同主题更新而非新增，在写入时化解冲突，对齐第四节"写入护栏"）；frontmatter 存 `source`+时间戳，并存冲突时按上述优先级排。
+
+### 未来实现形态（skill + sys prompt 分工，不是二选一）
+- **写** → 新建 `memory` skill（封装预算/去重/冲突，模型只管"记这条"）。
+- **触发** → sys prompt 一句保守规则。
+- **读** → sys prompt 注入 `MEMORY.md` 索引 + 正文按需读（可并入 `memory-search`）。
+
+**何时解冻**：等核心（端侧 agent loop / 取数 / 量化 / 文档 / app 交付）稳定、且确有跨会话记忆的真实需求时再做。在此之前，"记住 X"由用户在 `user.md`/onboarding 里显式维护即可。
