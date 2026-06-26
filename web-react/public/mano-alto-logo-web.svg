@@ -8,14 +8,11 @@
       <stop offset="1" stop-color="#9aa2ae"/></linearGradient>
     <linearGradient id="waveA" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#5fb4ff"/><stop offset="1" stop-color="#2b8eea"/></linearGradient>
-    <linearGradient id="greenA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3ee08a"/><stop offset="1" stop-color="#1faf63"/></linearGradient>
-    <linearGradient id="barA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#c2cad4"/><stop offset="1" stop-color="#868f9c"/></linearGradient><path id="MpathSq" d="M118,142 Q118,130 130,130 L205,130 Q210,130 213,134 L245,176 L277,134 Q280,130 285,130 L372,130 L372,330 L315,330 L315,222 Q315,212 308,220 L250,300 Q245,306 240,300 L182,222 Q175,212 175,222 L175,330 L118,330 Z"/></defs>
-  <g transform="translate(230, 250) scale(1.5) translate(-230, -230)">
-    <use href="#MpathSq" fill="url(#steelA)" stroke="#eef2f6" stroke-width="1" stroke-linejoin="round"/>
-    <rect x="374" y="130" width="5" height="200" fill="url(#barA)"/>
-  </g>
+    <linearGradient id="metalH" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.35" stop-color="#d2d9e1"/>
+      <stop offset="0.55" stop-color="#9aa3af"/><stop offset="0.8" stop-color="#646c78"/>
+      <stop offset="1" stop-color="#aeb6c1"/></linearGradient><path id="Mpath" d="M118,142 Q118,130 130,130 L205,130 Q210,130 213,134 L245,176 L277,134 Q280,130 285,130 L360,130 Q372,130 372,142 L372,330 L315,330 L315,222 Q315,212 308,220 L250,300 Q245,306 240,300 L182,222 Q175,212 175,222 L175,330 L118,330 Z"/></defs>
+  <g transform="translate(230, 250) scale(1.5) translate(-230, -230)"><use href="#Mpath" fill="url(#steelA)" stroke="#eef2f6" stroke-width="1" stroke-linejoin="round"/></g>
   
   <g fill="url(#waveA)">
     <rect x="14" y="225" width="11" height="50" rx="5.5"/>
@@ -26,4 +23,7 @@
     <rect x="70" y="205" width="11" height="90" rx="5.5"/>
     <rect x="88" y="222" width="11" height="56" rx="5.5"/>
   </g>
+  <rect x="450" y="150" width="20" height="116" rx="10" fill="url(#metalH)" stroke="#0a0c0f" stroke-width="2"/>
+  <circle cx="460" cy="165" r="3.7" fill="#26d07c"/>
+  <circle cx="460" cy="179" r="3.7" fill="#0a0c0f"/>
 </svg>
